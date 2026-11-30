@@ -98,3 +98,36 @@ UserEntity.toDto(user)
 - 未绑定时调用以上操作直接抛错
 
 Any drizzle driver works: `entity.connect(db)` accepts a pg, mysql or sqlite handle.
+
+## Endpoint
+
+```ts
+import { endpoint, entity } from "@rpcrud/core/pg"
+
+const userApi = endpoint.group(
+  {
+    namespace: "users",
+    middleware: [auth]
+  },
+  {
+    get: endpoint.get(UserEntity),
+    list: endpoint.list(UserEntity),
+    search: endpoint.search(UserEntity),
+    create: endpoint.create(UserEntity),
+    update: endpoint.update(UserEntity),
+    remove: endpoint.remove(UserEntity),
+    activate: endpoint.dispatch(UserEntity, "activate"),
+  },
+)
+
+endpoint.server.use(async (ctx, next) => ({ code: 0, data: await next() }))
+endpoint.client.use(async (_request, next) => (await next()).data)
+endpoint.mount(userApi)
+endpoint.transport((name, input) => post(`/_e/${name}`, input))
+
+const user = await userApi.get(1)
+```
+
+- `query` / `mutation` 是原语, 实体入口只是语法糖
+- `list` / `search` 的入参来自实体的 `options.query`
+- 入参 strict 校验, 出参在中间件之内校验, 信封由服务端中间件加, 客户端中间件拆

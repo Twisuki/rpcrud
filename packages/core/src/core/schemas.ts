@@ -29,6 +29,12 @@ export function buildSchemas(
   const create = createInsertSchema(table) as unknown as ObjectSchema
   const patch = create.omit(mask(protectedColumns)).partial()
 
+  const inputShape: Record<string, z.ZodType> = { ...row.shape }
+  for (const [key, meta] of Object.entries(metas)) {
+    if (meta.shape === "column" && !meta.flags.outbound && inputShape[key])
+      inputShape[key] = inputShape[key].optional()
+  }
+
   const payloadShapes: Record<string, z.ZodType> = {}
   for (const [key, value] of Object.entries(fields)) {
     if (metas[key].shape === "schema")
@@ -36,7 +42,7 @@ export function buildSchemas(
   }
 
   const response = zod.object({
-    ...row.shape,
+    ...inputShape,
     ...payloadShapes,
   }).transform((input) => {
     const source = input as Record<string, any>

@@ -1,9 +1,10 @@
 import type { Column, Table } from "drizzle-orm"
 import type { ActionMap } from "@/core/actions"
+import type { QueryConfig } from "@/core/inputs"
 import type { DialectKind } from "@/core/mark"
 import type { ObjectSchema } from "@/core/schemas"
 import type { Dialect } from "@/core/types"
-import { eq } from "drizzle-orm"
+import { and, asc, count, desc, eq, gte, inArray, like, lte } from "drizzle-orm"
 import { current } from "@/core/db"
 
 /** 执行上下文: 由 define 组装后交给操作层 */
@@ -26,6 +27,8 @@ export interface OperationContext {
   protectedSet: Set<string>
   /** 动作表 */
   actions: ActionMap
+  /** 列表与检索声明 */
+  query?: QueryConfig
 }
 
 /** 操作集合, 精确类型由 define 侧收窄 */
@@ -36,12 +39,21 @@ export interface Operations {
   update: (id: string | number, patch: Record<string, unknown>) => Promise<any>
   remove: (id: string | number) => Promise<any>
   dispatch: (id: string | number, actionName: string, params?: unknown) => Promise<any>
+  paginate: (input?: PaginateInput) => Promise<{ items: any[], total: number }>
   toDto: (row: unknown) => any
+}
+
+/** 分页输入 */
+export interface PaginateInput {
+  filter?: Record<string, Record<string, unknown>>
+  sort?: Array<{ by: string, dir: "asc" | "desc" }>
+  page?: number
+  size?: number
 }
 
 /** 由方言能力决定写操作如何拿回结果 */
 export function createOperations(context: OperationContext): Operations {
-  const { dialect, table, keyColumn, schema, primaryKey, primaryStatus, name, protectedSet, actions } = context
+  const { dialect, table, keyColumn, schema, primaryKey, primaryStatus, name, protectedSet, actions, query: queryConfig } = context
   const db = (): any => current()
 
   async function get(id: string | number): Promise<any> {
@@ -137,6 +149,61 @@ export function createOperations(context: OperationContext): Operations {
     return applyPatch(id, definition.apply(values, input))
   }
 
+  function buildWhere(filter?: Record<string, Record<string, unknown>>): any {
+    const conditions: any[] = []
+    for (const [key, operators] of Object.entries(filter ?? {})) {
+      const column = table[key]
+      if (!column)
+        continue
+      for (const [operator, value] of Object.entries(operators)) {
+        if (value === undefined)
+          continue
+        if (operator === "eq")
+          conditions.push(eq(column, value))
+        else if (operator === "in")
+          conditions.push(inArray(column, value as any[]))
+        else if (operator === "like")
+          conditions.push(like(column, `%${String(value)}%`))
+        else if (operator === "gte")
+          conditions.push(gte(column, value))
+        else if (operator === "lte")
+          conditions.push(lte(column, value))
+      }
+    }
+    return conditions.length > 0
+      ? and(...conditions)
+      : undefined
+  }
+
+  function buildOrder(sort?: Array<{ by: string, dir: "asc" | "desc" }>): any[] {
+    return (sort ?? [])
+      .filter(item => table[item.by])
+      .map(item => (item.dir === "desc"
+        ? desc(table[item.by])
+        : asc(table[item.by])))
+  }
+
+  async function paginate(input: PaginateInput = {}): Promise<{ items: any[], total: number }> {
+    const where = buildWhere(input.filter)
+    const order = buildOrder(input.sort)
+    const size = input.size ?? queryConfig?.page?.size ?? 20
+    const page = input.page ?? 1
+    const items = await db()
+      .select()
+      .from(table)
+      .where(where)
+      .orderBy(...order)
+      .limit(size)
+      .offset((page - 1) * size)
+    const [{ value }] = await db().select({
+      value: count(),
+    }).from(table).where(where)
+    return {
+      items,
+      total: Number(value),
+    }
+  }
+
   function toDto(row: unknown): any {
     return schema.response.parse(row)
   }
@@ -148,6 +215,7 @@ export function createOperations(context: OperationContext): Operations {
     update,
     remove,
     dispatch,
+    paginate,
     toDto,
   }
 }

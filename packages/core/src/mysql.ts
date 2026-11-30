@@ -7,3 +7,4 @@ export const entity = createEntity(mysqlDialect)
 export type { Database } from "@/core/db"
 export type * from "@/core/entity"
 export type * from "@/core/mark"
+export { endpoint } from "@/endpoint"

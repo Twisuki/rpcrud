@@ -4,6 +4,8 @@ import type { PgTableWithColumns } from "drizzle-orm/pg-core"
 import type { SQLiteTableWithColumns } from "drizzle-orm/sqlite-core"
 import type { z } from "zod"
 import type { ActionInput, ActionMap } from "@/core/actions"
+import type { PaginateInput } from "@/core/execute"
+import type { QueryConfig } from "@/core/inputs"
 import type { CalcSchema, DialectKind, FieldMeta, IdentityFrom, IsColumn, IsProjection, IsProtected, ScopeName, ScopeOf } from "@/core/mark"
 
 /** 方言适配器 */
@@ -143,12 +145,17 @@ export interface QueryOptions {
   offset?: number
 }
 
+/** 实体操作 */
+export type EntityOperation = "get" | "list" | "search" | "create" | "update" | "remove" | "dispatch"
+
 /** 实体定义选项 */
 export interface DefineOptions<TFields extends Fields> {
   /** 主键字段, 缺省 id */
   primaryKey?: keyof TFields & string
   /** transition 省略 field 时写入的状态字段 */
   primaryStatus?: keyof TFields & string
+  /** 列表与检索的声明 */
+  query?: QueryConfig
 }
 
 /** 实体定义 */
@@ -169,6 +176,14 @@ export interface EntityDefinition<TK extends DialectKind, TName extends string, 
   readonly primaryStatus: (keyof TFields & string) | undefined
   /** 派生 schema */
   readonly schema: EntitySchemas<TK, TName, TFields>
+  /** 列表与检索的声明 */
+  readonly queryConfig: QueryConfig | undefined
+  /** 按操作派生入参 */
+  input: (op: EntityOperation, action?: keyof TActions & string) => z.ZodType
+  /** 拆分入参为落库值与载荷 */
+  splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
+  /** 分页检索 */
+  paginate: (input?: PaginateInput) => Promise<{ items: TableRow<TableOf<TK, TName, TFields>>[], total: number }>
   /** 按主键取一条 */
   get: (id: string | number) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
   /** 按条件查询 */

@@ -2,10 +2,12 @@ import type { Column, ColumnBuilderBase, Table } from "drizzle-orm"
 import type { z } from "zod"
 import type { ActionMap } from "@/core/actions"
 import type { CalcProjection, DialectKind, Field, IdentityProjection, Projection } from "@/core/mark"
+import type { ObjectSchema } from "@/core/schemas"
 import type {
   DefineOptions,
   Dialect,
   EntityDefinition,
+  EntityOperation,
   EntitySchemas,
   FieldMetas,
   Fields,
@@ -15,6 +17,7 @@ import { action, transition } from "@/core/actions"
 import { connect, connected, disconnect } from "@/core/db"
 import { createOperations } from "@/core/execute"
 import { columnValues, protectedKeys, resolveFields, validateProjections } from "@/core/fields"
+import { filterShape, joinShape, pageShape, payloadShapes, sortShape, validateQuery } from "@/core/inputs"
 import { calcProjection, identityProjection, mark } from "@/core/mark"
 import { buildSchemas } from "@/core/schemas"
 
@@ -98,6 +101,7 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
   ): EntityDefinition<TK, TName, TFields, TActions> {
     const metas = resolveFields(fields)
     validateProjections(metas)
+    validateQuery(name, options.query, metas)
 
     const table = dialect.table(name, columnValues(fields, metas) as Record<string, ColumnBuilderBase>) as Table & Record<string, any>
     const schema = buildSchemas(table, fields, metas, protectedKeys(metas)) as unknown as EntitySchemas<TK, TName, TFields>
@@ -116,7 +120,81 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       name,
       protectedSet: new Set(protectedKeys(metas)),
       actions: actions as ActionMap,
+      query: options.query,
     })
+
+    const rowShape = (schema.row as unknown as ObjectSchema).shape
+    const createShape = (schema.create as unknown as ObjectSchema).shape
+    const patchShape = (schema.patch as unknown as ObjectSchema).shape
+    const payload = payloadShapes(fields, metas)
+    const keyShape: Record<string, z.ZodType | undefined> = { [primaryKey]: rowShape[primaryKey] }
+
+    function input(op: EntityOperation, action?: string): z.ZodType {
+      switch (op) {
+        case "get":
+        case "remove":
+          return rowShape[primaryKey]
+        case "list":
+          return joinShape({
+            ...pageShape(options.query),
+            sort: sortShape(options.query),
+          })
+        case "search":
+          return joinShape({
+            filter: filterShape(options.query, rowShape),
+            ...pageShape(options.query),
+            sort: sortShape(options.query),
+          })
+        case "create": {
+          const shape: Record<string, z.ZodType | undefined> = { ...payload }
+          for (const field of Object.keys(createShape)) {
+            if (metas[field]?.flags.db && metas[field].flags.inbound)
+              shape[field] = createShape[field]
+          }
+          return joinShape(shape)
+        }
+        case "update": {
+          const shape: Record<string, z.ZodType | undefined> = {
+            ...keyShape,
+            ...payload,
+          }
+          for (const field of Object.keys(patchShape)) {
+            if (metas[field]?.flags.db && metas[field].flags.writable && metas[field].flags.inbound)
+              shape[field] = patchShape[field]
+          }
+          return joinShape(shape)
+        }
+        default: {
+          const definition = (actions as ActionMap)[action ?? ""]
+          if (!definition)
+            throw new Error(`action "${action ?? ""}" is not defined on "${name}"`)
+          const params = definition.params as unknown as { shape?: Record<string, z.ZodType> } | undefined
+          const shape: Record<string, z.ZodType | undefined> = { ...keyShape }
+          if (params) {
+            if (!params.shape)
+              throw new Error(`action "${action ?? ""}" of "${name}" must declare an object schema as params`)
+            for (const field of Object.keys(params.shape)) {
+              if (field === primaryKey)
+                throw new Error(`action "${action ?? ""}" of "${name}" declares a params key "${field}" colliding with the primary key`)
+              shape[field] = params.shape[field]
+            }
+          }
+          return joinShape(shape)
+        }
+      }
+    }
+
+    function splitInput(values: Record<string, unknown>): { values: Record<string, unknown>, payload: Record<string, unknown> } {
+      const columns: Record<string, unknown> = {}
+      const extras: Record<string, unknown> = {}
+      for (const [key, value] of Object.entries(values)) {
+        if (metas[key]?.flags.db)
+          columns[key] = value
+        else
+          extras[key] = value
+      }
+      return { values: columns, payload: extras }
+    }
 
     return {
       name,
@@ -133,6 +211,10 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       update: operations.update as EntityDefinition<TK, TName, TFields, TActions>["update"],
       remove: operations.remove as EntityDefinition<TK, TName, TFields, TActions>["remove"],
       dispatch: operations.dispatch as EntityDefinition<TK, TName, TFields, TActions>["dispatch"],
+      paginate: operations.paginate as EntityDefinition<TK, TName, TFields, TActions>["paginate"],
+      queryConfig: options.query,
+      input: input as EntityDefinition<TK, TName, TFields, TActions>["input"],
+      splitInput: splitInput as EntityDefinition<TK, TName, TFields, TActions>["splitInput"],
       toDto: operations.toDto as EntityDefinition<TK, TName, TFields, TActions>["toDto"],
     }
   }
