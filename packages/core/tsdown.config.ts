@@ -9,6 +9,8 @@ export default defineConfig({
   },
   tsconfig: "tsconfig.build.json",
   entry: {
-    index: "src/index.ts",
+    pg: "src/pg.ts",
+    mysql: "src/mysql.ts",
+    sqlite: "src/sqlite.ts",
   },
 })

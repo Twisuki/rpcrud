@@ -2,7 +2,99 @@
 
 Entity and Endpoint primitives for rpcrud.
 
-- `Entity`: one definition for the Drizzle table, the transport schema, and the instance snapshot.
-- `Endpoint`: an RPC endpoint that shares its types with the frontend caller.
+## Entry points
 
-Transport and framework bindings live in separate packages.
+- `@rpcrud/core/pg` - PostgreSQL
+- `@rpcrud/core/mysql` - MySQL
+- `@rpcrud/core/sqlite` - SQLite
+
+Each entry pulls only its own table builder, so no unused dialect code ends up in a bundle. The three dialects share the same field model; the only behavioural difference is write returning.
+
+| dialect     | write returning                                              |
+| ----------- | ------------------------------------------------------------ |
+| pg / sqlite | 支持 `.returning()`, 写入后直接拿到行                        |
+| mysql       | 不支持, 写入后按主键回查; 主键非自增时需在 insert 时显式给出 |
+
+## Entity
+
+```ts
+import { entity } from "@rpcrud/core/pg"
+import { serial, text, timestamp } from "drizzle-orm/pg-core"
+import { z } from "zod"
+
+export const UserEntity = entity.define("users", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  expired_at: timestamp("expired_at"),
+
+  passwordHash: entity.internal(text("password_hash").notNull()),
+  status: entity.protect(entity.readOnly(text("status").notNull().default("pending"))),
+
+  password: entity.request(z.string().min(8)),
+  isAdmin: entity.response(z.boolean()),
+
+  suspend_reason: entity.internal(text("suspend_reason")),
+  suspendReason: entity.from("suspend_reason"),
+  expired: entity.from(z.boolean(), row => row.expired_at !== null && row.expired_at <= new Date()),
+})
+```
+
+A field is described by three independent axes.
+
+### Source
+
+| form                      | value                  | type         |
+| ------------------------- | ---------------------- | ------------ |
+| bare field                | the database field     | Drizzle      |
+| zod schema                | carried by the payload | that schema  |
+| `entity.from("name")`     | identity projection    | source field |
+| `entity.from(schema, fn)` | calc projection        | that schema  |
+
+### Scope
+
+| marker               | db  | runtime | inbound | outbound |
+| -------------------- | --- | ------- | ------- | -------- |
+| bare field           | y   | y       | y       | y        |
+| `entity.writeOnly()` | y   | y       | y       | n        |
+| `entity.readOnly()`  | y   | y       | n       | y        |
+| `entity.internal()`  | y   | y       | n       | n        |
+| `entity.request()`   | n   | y       | y       | n        |
+| `entity.response()`  | n   | y       | n       | y        |
+| `entity.dto()`       | n   | y       | y       | y        |
+
+Non-database fields carry their own zod schema and need an explicit scope. Projections default to `response`.
+
+### Mutability
+
+`entity.protect()` removes a field from the update payload, so it can only be written by a `dispatch` action. `entity.protect(entity.readOnly(f))` is the state field: visible to clients, writable only by the state machine.
+
+## Schemas
+
+| schema            | operation       | fields                                            |
+| ----------------- | --------------- | ------------------------------------------------- |
+| `schema.row`      | `get` / `query` | database row                                      |
+| `schema.create`   | `create`        | database fields, required per notNull and default |
+| `schema.patch`    | `update`        | writable database fields, all optional            |
+| `schema.response` | serialization   | outbound fields plus projections                  |
+
+## Database binding
+
+```ts
+import { entity } from "@rpcrud/core/pg"
+import { drizzle } from "drizzle-orm/node-postgres"
+
+entity.connect(drizzle(pool))
+
+const user = await UserEntity.create({ name: "a", passwordHash: "hash" })
+await UserEntity.get(user.id)
+await UserEntity.update(user.id, { name: "b" })
+await UserEntity.dispatch(user.id, "activate")
+await UserEntity.remove(user.id)
+UserEntity.toDto(user)
+```
+
+- `update` 拒绝受保护字段, 它们是 action 的唯一写库路径
+- `toDto` 按 `schema.response` 序列化
+- 未绑定时调用以上操作直接抛错
+
+Any drizzle driver works: `entity.connect(db)` accepts a pg, mysql or sqlite handle.

@@ -10,9 +10,17 @@
   },
   "sideEffects": false,
   "exports": {
-    ".": {
-      "types": "./dist/index.d.mts",
-      "import": "./dist/index.mjs"
+    "./pg": {
+      "types": "./dist/pg.d.mts",
+      "import": "./dist/pg.mjs"
+    },
+    "./mysql": {
+      "types": "./dist/mysql.d.mts",
+      "import": "./dist/mysql.mjs"
+    },
+    "./sqlite": {
+      "types": "./dist/sqlite.d.mts",
+      "import": "./dist/sqlite.mjs"
     },
     "./package.json": "./package.json"
   },
@@ -30,13 +38,21 @@
     "check": "tsc --noEmit",
     "fix": "pnpm -w fix",
     "lint": "pnpm -w lint",
-    "prepack": "pnpm check && pnpm build"
+    "prepack": "pnpm check && pnpm build",
+    "test": "vitest",
+    "test:run": "vitest run"
   },
   "peerDependencies": {
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   },
+  "dependencies": {
+    "drizzle-zod": "^0.8.3"
+  },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   }

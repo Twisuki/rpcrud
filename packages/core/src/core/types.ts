@@ -1,0 +1,190 @@
+import type { BuildColumns, ColumnBuilderBase, SQL, Table } from "drizzle-orm"
+import type { MySqlTableWithColumns } from "drizzle-orm/mysql-core"
+import type { PgTableWithColumns } from "drizzle-orm/pg-core"
+import type { SQLiteTableWithColumns } from "drizzle-orm/sqlite-core"
+import type { z } from "zod"
+import type { ActionInput, ActionMap } from "@/core/actions"
+import type { CalcSchema, DialectKind, FieldMeta, IdentityFrom, IsColumn, IsProjection, IsProtected, ScopeName, ScopeOf } from "@/core/mark"
+
+/** 方言适配器 */
+export interface Dialect<TK extends DialectKind> {
+  /** 方言 */
+  readonly kind: TK
+  /** 写操作是否支持 returning */
+  readonly returning: boolean
+  /** 建表工厂 */
+  readonly table: (name: string, columns: Record<string, ColumnBuilderBase>) => Table
+}
+
+export type Fields = Record<string, unknown>
+
+export type ColumnFields<TFields> = { [K in keyof TFields as IsColumn<TFields[K]> extends true ? K : never]: TFields[K] }
+export type NonColumnFields<TFields> = { [K in keyof TFields as IsColumn<TFields[K]> extends true ? never : K]: TFields[K] }
+export type PayloadFields<TFields> = {
+  [K in keyof NonColumnFields<TFields> as IsProjection<NonColumnFields<TFields>[K]> extends true ? never : K]: NonColumnFields<TFields>[K]
+}
+export type ProjectionFields<TFields> = {
+  [K in keyof NonColumnFields<TFields> as IsProjection<NonColumnFields<TFields>[K]> extends true ? K : never]: NonColumnFields<TFields>[K]
+}
+
+export type ColumnsOf<TFields> = ColumnFields<TFields> extends Record<string, ColumnBuilderBase> ? ColumnFields<TFields> : never
+
+/** 由字段定义生成的表 */
+export type TableOf<TK extends DialectKind, TName extends string, TFields extends Fields> = TK extends "pg"
+  ? PgTableWithColumns<{
+    name: TName
+    schema: undefined
+    columns: BuildColumns<TName, ColumnsOf<TFields>, "pg">
+    dialect: "pg"
+  }>
+  : TK extends "mysql"
+    ? MySqlTableWithColumns<{
+      name: TName
+      schema: undefined
+      columns: BuildColumns<TName, ColumnsOf<TFields>, "mysql">
+      dialect: "mysql"
+    }>
+    : SQLiteTableWithColumns<{
+      name: TName
+      schema: undefined
+      columns: BuildColumns<TName, ColumnsOf<TFields>, "sqlite">
+      dialect: "sqlite"
+    }>
+
+export type TableRow<TTable> = TTable extends { $inferSelect: infer R } ? R : never
+export type TableInsert<TTable> = TTable extends { $inferInsert: infer R } ? R : never
+
+export type FlagsOf<S extends ScopeName> = S extends "internal"
+  ? { db: true, inbound: false, outbound: false }
+  : S extends "writeOnly"
+    ? { db: true, inbound: true, outbound: false }
+    : S extends "readOnly"
+      ? { db: true, inbound: false, outbound: true }
+      : S extends "request"
+        ? { db: false, inbound: true, outbound: false }
+        : S extends "response"
+          ? { db: false, inbound: false, outbound: true }
+          : S extends "dto"
+            ? { db: false, inbound: true, outbound: true }
+            : { db: true, inbound: true, outbound: true }
+
+export type OutboundKeys<TFields> = {
+  [K in keyof TFields]: FlagsOf<ScopeOf<TFields[K]>> extends { outbound: true } ? K : never
+}[keyof TFields]
+
+export type PatchKeyOf<TFields, K> = K extends unknown
+  ? K extends keyof TFields
+    ? IsColumn<TFields[K]> extends true
+      ? IsProtected<TFields[K]> extends true ? never : K
+      : never
+    : never
+  : never
+
+export type PatchKeys<TFields> = PatchKeyOf<TFields, keyof TFields>
+
+export type PayloadValue<F> = F extends z.ZodType ? z.output<F> : never
+
+/** 载荷携带的字段 */
+export type PayloadOf<TFields> = {
+  [K in keyof PayloadFields<TFields>]: PayloadValue<PayloadFields<TFields>[K]>
+}
+
+/** 运行时行: 数据库行加载荷字段 */
+export type RowOf<TK extends DialectKind, TName extends string, TFields extends Fields>
+  = TableRow<TableOf<TK, TName, TFields>> & PayloadOf<TFields>
+
+export type ProjectionValue<TRow, F> = [IdentityFrom<F>] extends [never]
+  ? CalcSchema<F> extends z.ZodType ? z.output<CalcSchema<F>> : never
+  : IdentityFrom<F> extends keyof TRow ? TRow[IdentityFrom<F>] : never
+
+/** 投影字段 */
+export type ProjectionsOf<TRow, TFields> = {
+  [K in keyof ProjectionFields<TFields>]: ProjectionValue<TRow, ProjectionFields<TFields>[K]>
+}
+
+/** 输出 DTO */
+export type DtoOf<TK extends DialectKind, TName extends string, TFields extends Fields>
+  = Pick<RowOf<TK, TName, TFields>, OutboundKeys<TFields> & keyof RowOf<TK, TName, TFields>>
+    & ProjectionsOf<RowOf<TK, TName, TFields>, TFields>
+
+/** 创建载荷 */
+export type CreateOf<TK extends DialectKind, TName extends string, TFields extends Fields>
+  = TableInsert<TableOf<TK, TName, TFields>>
+
+/** 更新载荷 */
+export type PatchOf<TK extends DialectKind, TName extends string, TFields extends Fields> = Partial<{
+  [K in PatchKeys<TFields>]: K extends keyof CreateOf<TK, TName, TFields> ? CreateOf<TK, TName, TFields>[K] : never
+}>
+
+/** 字段元数据 */
+export type FieldMetas<TFields> = { [K in keyof TFields]: FieldMeta }
+
+/** 派生 schema */
+export interface EntitySchemas<TK extends DialectKind, TName extends string, TFields extends Fields> {
+  /** 数据库完整行 */
+  readonly row: z.ZodType<TableRow<TableOf<TK, TName, TFields>>>
+  /** 创建载荷 */
+  readonly create: z.ZodType<CreateOf<TK, TName, TFields>>
+  /** 更新载荷 */
+  readonly patch: z.ZodType<PatchOf<TK, TName, TFields>>
+  /** 输出载荷 */
+  readonly response: z.ZodType<DtoOf<TK, TName, TFields>, RowOf<TK, TName, TFields>>
+}
+
+/** 查询选项 */
+export interface QueryOptions {
+  /** 过滤条件 */
+  where?: SQL<unknown>
+  /** 排序 */
+  orderBy?: SQL[]
+  /** 条数上限 */
+  limit?: number
+  /** 偏移 */
+  offset?: number
+}
+
+/** 实体定义选项 */
+export interface DefineOptions<TFields extends Fields> {
+  /** 主键字段, 缺省 id */
+  primaryKey?: keyof TFields & string
+  /** transition 省略 field 时写入的状态字段 */
+  primaryStatus?: keyof TFields & string
+}
+
+/** 实体定义 */
+export interface EntityDefinition<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap> {
+  /** 表名 */
+  readonly name: TName
+  /** 表 */
+  readonly table: TableOf<TK, TName, TFields>
+  /** 字段定义 */
+  readonly fields: TFields
+  /** 字段元数据 */
+  readonly fieldMeta: FieldMetas<TFields>
+  /** 动作表 */
+  readonly actions: TActions
+  /** 主键字段 */
+  readonly primaryKey: keyof TFields & string
+  /** transition 缺省写入的状态字段 */
+  readonly primaryStatus: (keyof TFields & string) | undefined
+  /** 派生 schema */
+  readonly schema: EntitySchemas<TK, TName, TFields>
+  /** 按主键取一条 */
+  get: (id: string | number) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  /** 按条件查询 */
+  query: (options?: QueryOptions) => Promise<TableRow<TableOf<TK, TName, TFields>>[]>
+  /** 创建一行 */
+  create: (input: CreateOf<TK, TName, TFields>) => Promise<TableRow<TableOf<TK, TName, TFields>>>
+  /** 按主键部分更新 */
+  update: (id: string | number, patch: PatchOf<TK, TName, TFields>) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  /** 按主键删除 */
+  remove: (id: string | number) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  /** 触发动作 */
+  dispatch: <TAction extends keyof TActions & string>(
+    id: string | number,
+    action: TAction,
+    params?: ActionInput<TActions[TAction]>,
+  ) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  /** 序列化为 DTO */
+  toDto: (row: TableRow<TableOf<TK, TName, TFields>>) => DtoOf<TK, TName, TFields>
+}

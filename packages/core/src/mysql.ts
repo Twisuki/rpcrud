@@ -1,0 +1,9 @@
+import { createEntity } from "@/core/entity"
+import { mysqlDialect } from "@/dialects/mysql"
+
+/** MySQL 实体原语 */
+export const entity = createEntity(mysqlDialect)
+
+export type { Database } from "@/core/db"
+export type * from "@/core/entity"
+export type * from "@/core/mark"
