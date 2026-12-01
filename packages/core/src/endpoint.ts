@@ -6,7 +6,12 @@ import { connected } from "@/core/db"
 
 /** 端点错误 */
 export class EndpointError extends Error {
-  constructor(message: string, readonly code: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly code: string,
+    readonly status: number,
+    readonly issues?: unknown[],
+  ) {
     super(message)
     this.name = "EndpointError"
   }
@@ -404,7 +409,12 @@ export async function invoke(endpoint: Endpoint<any, any>, options: { input: unk
     parsed = def.input.parse(options.input)
   }
   catch (error) {
-    throw new EndpointError(`invalid input for "${def.name}": ${(error as Error).message}`, "UNPROCESSABLE", 422)
+    throw new EndpointError(
+      `invalid input for "${def.name}": ${(error as Error).message}`,
+      "UNPROCESSABLE_CONTENT",
+      422,
+      (error as { issues?: unknown[] }).issues,
+    )
   }
 
   const produce = async (): Promise<any> => {

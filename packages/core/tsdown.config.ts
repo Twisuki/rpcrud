@@ -12,5 +12,6 @@ export default defineConfig({
     pg: "src/pg.ts",
     mysql: "src/mysql.ts",
     sqlite: "src/sqlite.ts",
+    http: "src/http.ts",
   },
 })

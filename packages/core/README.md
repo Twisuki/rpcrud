@@ -131,3 +131,40 @@ const user = await userApi.get(1)
 - `query` / `mutation` 是原语, 实体入口只是语法糖
 - `list` / `search` 的入参来自实体的 `options.query`
 - 入参 strict 校验, 出参在中间件之内校验, 信封由服务端中间件加, 客户端中间件拆
+
+## HTTP transport
+
+```ts
+import { createHttpHandler, httpTransport } from "@rpcrud/core/http"
+import { endpoint } from "@rpcrud/core/pg"
+
+const routes = endpoint.mount(userApi)
+
+const handle = createHttpHandler({
+  routes,
+  context: request => ({ headers: request.headers }),
+})
+
+endpoint.transport(httpTransport({ url: "https://api.example.com" }))
+const user = await userApi.get(1)
+```
+
+Wire format, aligned with tRPC:
+
+```json
+{ "result": { "data": { "id": 1 } } }
+```
+
+```json
+{
+  "error": {
+    "message": "...",
+    "code": -32600,
+    "data": { "code": "UNPROCESSABLE_CONTENT", "httpStatus": 422, "path": "users.get", "issues": [] }
+  }
+}
+```
+
+- 协议信封由传输层独占, 中间件与 handler 只看到 `data`
+- 批量: `POST /_e?batch=1`, body 为索引键对象, 部分失败返回 207
+- `createHttpHandler` 返回 `(Request) => Response`, 可直接跑在 Bun, Deno, Node 22, Hono 与 Next
