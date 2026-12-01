@@ -5,6 +5,8 @@ import { isColumnBuilder, isProjection, readFlags, readMark } from "@/core/mark"
 export function shapeOf(value: unknown): FieldMeta["shape"] {
   if (isProjection(value))
     return "projection"
+  if (readMark(value as object).relation)
+    return "relation"
   return isColumnBuilder(value)
     ? "column"
     : "schema"
@@ -26,12 +28,21 @@ export function resolveField(key: string, value: unknown): FieldMeta {
     throw new Error(`field "${key}" is not a database field and cannot use the "${scope}" scope`)
   if (shape === "projection" && scope !== "response")
     throw new Error(`field "${key}" is a projection and can only use the "response" scope`)
+  if (shape === "relation" && mark.scope !== undefined)
+    throw new Error(`field "${key}" is a relation and cannot carry a scope`)
 
   const flags = {
-    ...readFlags(scope),
+    ...readFlags(shape === "relation"
+      ? "response"
+      : scope),
   }
   if (shape === "projection")
     flags.runtime = false
+  if (shape === "relation") {
+    flags.db = false
+    flags.inbound = false
+    flags.writable = false
+  }
   if (mark.protect) {
     if (!flags.db)
       throw new Error(`field "${key}" is not a database field and cannot be protected`)
@@ -40,12 +51,51 @@ export function resolveField(key: string, value: unknown): FieldMeta {
 
   return {
     shape,
-    scope,
+    scope: shape === "relation"
+      ? "response"
+      : scope,
     flags,
     from: isProjection(value)
       ? value.from
       : undefined,
   }
+}
+
+/** 校验关联声明, 只看本表信息 */
+export function validateRelations(
+  name: string,
+  fields: Record<string, unknown>,
+  metas: Record<string, FieldMeta>,
+): void {
+  for (const [key, meta] of Object.entries(metas)) {
+    if (meta.shape !== "relation")
+      continue
+    const spec = readMark(fields[key] as object).relation
+    if (!spec)
+      throw new Error(`field "${key}" of "${name}" is missing its relation declaration`)
+    if (spec.kind === "belongsTo") {
+      const source = metas[spec.foreignKey]
+      if (!source)
+        throw new Error(`relation "${key}" of "${name}" points at missing field "${spec.foreignKey}"`)
+      if (!source.flags.db)
+        throw new Error(`relation "${key}" of "${name}" needs a database field, got "${spec.foreignKey}"`)
+    }
+  }
+}
+
+/** 列出关联 */
+export function relationSpecs(
+  fields: Record<string, unknown>,
+  metas: Record<string, FieldMeta>,
+): Array<{ key: string, spec: import("./mark").RelationSpec, target: string }> {
+  const list: Array<{ key: string, spec: import("./mark").RelationSpec, target: string }> = []
+  for (const [key, meta] of Object.entries(metas)) {
+    if (meta.shape !== "relation")
+      continue
+    const spec = readMark(fields[key] as object).relation!
+    list.push({ key, spec, target: spec.target.name })
+  }
+  return list
 }
 
 /** 校验投影依赖 */

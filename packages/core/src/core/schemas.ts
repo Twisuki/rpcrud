@@ -24,6 +24,7 @@ export function buildSchemas(
   fields: Record<string, unknown>,
   metas: Record<string, FieldMeta>,
   protectedColumns: string[],
+  relationShapes: Record<string, z.ZodType> = {},
 ): { row: ObjectSchema, create: ObjectSchema, patch: ObjectSchema, response: ObjectSchema } {
   const row = createSelectSchema(table) as unknown as ObjectSchema
   const create = createInsertSchema(table) as unknown as ObjectSchema
@@ -44,6 +45,7 @@ export function buildSchemas(
   const response = zod.object({
     ...inputShape,
     ...payloadShapes,
+    ...relationShapes,
   }).transform((input) => {
     const source = input as Record<string, any>
     const output: Record<string, unknown> = {}

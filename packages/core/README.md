@@ -183,3 +183,29 @@ Wire format, aligned with tRPC:
 - 协议信封由传输层独占, 中间件与 handler 只看到 `data`
 - 批量: `POST /_e?batch=1`, body 为索引键对象, 部分失败返回 207
 - `createHttpHandler` 返回 `(Request) => Response`, 可直接跑在 Bun, Deno, Node 22, Hono 与 Next
+
+## Relations
+
+```ts
+const NoteEntity = entity.define("notes", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+
+  author: entity.belongsTo(() => UserEntity, { foreignKey: "userId" }),
+  comments: entity.hasMany(() => CommentEntity, { foreignKey: "noteId", orderBy: "createdAt", limit: 20 }),
+})
+
+const notes = await NoteEntity.populate(await NoteEntity.query(), ["author"])
+notes[0].author // UserDto | undefined
+
+const detail = endpoint.get(NoteEntity, {
+  with: ["author"]
+})
+const one = await detail(1)
+one!.author // UserDto, narrowed to required
+```
+
+- 关联不落库, 响应里是可选属性, 未加载时为 `undefined`
+- `populate` 每个关联一次 `in` 查询, 与行数无关
+- 不做隐式懒加载, 不做嵌套加载, 不做按关联过滤
+- 外键约束交给 drizzle 的 `.references()`, 框架原样透传

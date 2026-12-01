@@ -210,6 +210,7 @@ interface AnyEntity {
   input: any
   splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
   paginate: (input?: any) => Promise<{ items: any[], total: number }>
+  populate: (rows: any[], keys: readonly string[]) => Promise<any[]>
   get: (id: any) => Promise<any>
   query: (options?: any) => Promise<any[]>
   create: (input: any) => Promise<any>
@@ -233,6 +234,11 @@ type Entity<TK extends DialectKind, TN extends string, TF extends Fields, TA ext
 export function get<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
   entity: Entity<TK, TN, TF, TA, TPk>,
 ): Endpoint<PkValue<TK, TN, TF, TPk>, DtoOf<TK, TN, TF> | null>
+/** 按主键取一条并加载关联 */
+export function get<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string, TWith extends readonly string[]>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+  options: { with: TWith, by?: string },
+): Endpoint<PkValue<TK, TN, TF, TPk>, (DtoOf<TK, TN, TF> & Required<Pick<DtoOf<TK, TN, TF>, TWith[number] & keyof DtoOf<TK, TN, TF>>>) | null>
 /** 按指定字段取一条 */
 export function get<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
   entity: Entity<TK, TN, TF, TA, TPk>,
@@ -240,6 +246,7 @@ export function get<TK extends DialectKind, TN extends string, TF extends Fields
 ): Endpoint<unknown, DtoOf<TK, TN, TF> | null>
 export function get(entity: any, options?: any): any {
   const by = options?.by as string | undefined
+  const withKeys = (options?.with ?? []) as string[]
   const input = by
     ? (entity.schema.row as { shape: Record<string, z.ZodType> }).shape[by]
     : entity.input("get")
@@ -260,9 +267,12 @@ export function get(entity: any, options?: any): any {
             limit: 1,
           }).then((rows: any[]) => rows[0] ?? null)
         : await entity.get(key)
-      return row
-        ? entity.toDto(row)
-        : null
+      if (!row)
+        return null
+      const [loaded] = withKeys.length > 0
+        ? await entity.populate([row], withKeys)
+        : [row]
+      return entity.toDto(loaded)
     },
     middleware: [],
     clientMiddleware: [],
@@ -270,9 +280,11 @@ export function get(entity: any, options?: any): any {
 }
 
 /** 列表 */
-export function list<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+export function list<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string, TWith extends readonly string[] = []>(
   entity: Entity<TK, TN, TF, TA, TPk>,
-): Endpoint<ListInput, Paged<DtoOf<TK, TN, TF>>> {
+  options?: { with?: TWith },
+): Endpoint<ListInput, Paged<DtoOf<TK, TN, TF> & Required<Pick<DtoOf<TK, TN, TF>, TWith[number] & keyof DtoOf<TK, TN, TF>>>>> {
+  const withKeys = (options?.with ?? []) as string[]
   return createEndpoint({
     name: `${entity.name}.list`,
     kind: "query",
@@ -283,20 +295,25 @@ export function list<TK extends DialectKind, TN extends string, TF extends Field
     }),
     handler: async ({ input }) => {
       const { items, total } = await (entity as unknown as AnyEntity).paginate(input)
+      const loaded = withKeys.length > 0
+        ? await (entity as unknown as AnyEntity).populate(items, withKeys)
+        : items
       return {
-        items: items.map((row: any) => entity.toDto(row)),
+        items: loaded.map((row: any) => entity.toDto(row)),
         total,
       }
     },
     middleware: [],
     clientMiddleware: [],
-  })
+  }) as unknown as Endpoint<ListInput, Paged<DtoOf<TK, TN, TF> & Required<Pick<DtoOf<TK, TN, TF>, TWith[number] & keyof DtoOf<TK, TN, TF>>>>>
 }
 
 /** 检索 */
-export function search<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+export function search<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string, TWith extends readonly string[] = []>(
   entity: Entity<TK, TN, TF, TA, TPk>,
-): Endpoint<SearchInput, Paged<DtoOf<TK, TN, TF>>> {
+  options?: { with?: TWith },
+): Endpoint<SearchInput, Paged<DtoOf<TK, TN, TF> & Required<Pick<DtoOf<TK, TN, TF>, TWith[number] & keyof DtoOf<TK, TN, TF>>>>> {
+  const withKeys = (options?.with ?? []) as string[]
   return createEndpoint({
     name: `${entity.name}.search`,
     kind: "query",
@@ -307,14 +324,17 @@ export function search<TK extends DialectKind, TN extends string, TF extends Fie
     }),
     handler: async ({ input }) => {
       const { items, total } = await (entity as unknown as AnyEntity).paginate(input)
+      const loaded = withKeys.length > 0
+        ? await (entity as unknown as AnyEntity).populate(items, withKeys)
+        : items
       return {
-        items: items.map((row: any) => entity.toDto(row)),
+        items: loaded.map((row: any) => entity.toDto(row)),
         total,
       }
     },
     middleware: [],
     clientMiddleware: [],
-  })
+  }) as unknown as Endpoint<SearchInput, Paged<DtoOf<TK, TN, TF> & Required<Pick<DtoOf<TK, TN, TF>, TWith[number] & keyof DtoOf<TK, TN, TF>>>>>
 }
 
 /** 创建 */

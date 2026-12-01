@@ -1,7 +1,8 @@
 import type { Column, Table } from "drizzle-orm"
 import type { ActionMap } from "@/core/actions"
 import type { QueryConfig } from "@/core/inputs"
-import type { DialectKind } from "@/core/mark"
+import type { DialectKind, RelationSpec } from "@/core/mark"
+
 import type { ObjectSchema } from "@/core/schemas"
 import type { Dialect } from "@/core/types"
 import { and, asc, count, desc, eq, gte, inArray, like, lte } from "drizzle-orm"
@@ -29,6 +30,8 @@ export interface OperationContext {
   actions: ActionMap
   /** 列表与检索声明 */
   query?: QueryConfig
+  /** 关联声明 */
+  relations: Array<{ key: string, spec: RelationSpec }>
 }
 
 /** 操作集合, 精确类型由 define 侧收窄 */
@@ -39,6 +42,7 @@ export interface Operations {
   update: (id: string | number, patch: Record<string, unknown>) => Promise<any>
   remove: (id: string | number) => Promise<any>
   dispatch: (id: string | number, actionName: string, params?: unknown) => Promise<any>
+  populate: (rows: any[], keys: readonly string[]) => Promise<any[]>
   paginate: (input?: PaginateInput) => Promise<{ items: any[], total: number }>
   toDto: (row: unknown) => any
 }
@@ -53,7 +57,7 @@ export interface PaginateInput {
 
 /** 由方言能力决定写操作如何拿回结果 */
 export function createOperations(context: OperationContext): Operations {
-  const { dialect, table, keyColumn, schema, primaryKey, primaryStatus, name, protectedSet, actions, query: queryConfig } = context
+  const { dialect, table, keyColumn, schema, primaryKey, primaryStatus, name, protectedSet, actions, query: queryConfig, relations } = context
   const db = (): any => current()
 
   async function get(id: string | number): Promise<any> {
@@ -204,6 +208,75 @@ export function createOperations(context: OperationContext): Operations {
     }
   }
 
+  function resolveTarget(key: string): any {
+    const relation = relations.find(item => item.key === key)
+    if (!relation)
+      throw new Error(`relation "${key}" is not declared on "${name}"`)
+    return {
+      relation,
+      target: relation.spec.target() as any,
+    }
+  }
+
+  async function populate(rows: any[], keys: readonly string[]): Promise<any[]> {
+    let current = rows.map(row => ({ ...row }))
+    for (const key of keys) {
+      const { relation, target } = resolveTarget(key)
+      const spec: RelationSpec = relation.spec
+
+      if (spec.kind === "belongsTo") {
+        const ids = [
+          ...new Set(current.map(row => row[spec.foreignKey]).filter(value => value !== undefined && value !== null)),
+        ]
+        if (ids.length === 0)
+          continue
+        const targetRows = await target.query({
+          where: inArray(target.table[target.primaryKey], ids),
+        })
+        const map = new Map<any, any>(targetRows.map((row: any) => [
+          row[target.primaryKey],
+          target.toDto(row),
+        ]))
+        current = current.map(row => ({
+          ...row,
+          [key]: map.get(row[spec.foreignKey]),
+        }))
+        continue
+      }
+
+      const ids = [
+        ...new Set(current.map(row => row[primaryKey])),
+      ]
+      if (ids.length === 0)
+        continue
+      const targetRows = await target.query({
+        where: inArray(target.table[spec.foreignKey], ids),
+        orderBy: spec.orderBy
+          ? [
+              asc(target.table[spec.orderBy]),
+            ]
+          : undefined,
+      })
+      const groups = new Map<any, any[]>()
+      for (const row of targetRows) {
+        const owner = row[spec.foreignKey]
+        const list = groups.get(owner) ?? []
+        list.push(target.toDto(row))
+        groups.set(owner, list)
+      }
+      current = current.map((row) => {
+        const list = groups.get(row[primaryKey]) ?? []
+        return {
+          ...row,
+          [key]: spec.limit
+            ? list.slice(0, spec.limit)
+            : list,
+        }
+      })
+    }
+    return current
+  }
+
   function toDto(row: unknown): any {
     return schema.response.parse(row)
   }
@@ -215,6 +288,7 @@ export function createOperations(context: OperationContext): Operations {
     update,
     remove,
     dispatch,
+    populate,
     paginate,
     toDto,
   }

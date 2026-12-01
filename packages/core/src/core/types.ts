@@ -6,7 +6,7 @@ import type { z } from "zod"
 import type { ActionInput, ActionMap } from "@/core/actions"
 import type { PaginateInput } from "@/core/execute"
 import type { QueryConfig } from "@/core/inputs"
-import type { CalcSchema, DialectKind, FieldMeta, IdentityFrom, IsColumn, IsProjection, IsProtected, ScopeName, ScopeOf } from "@/core/mark"
+import type { CalcSchema, DialectKind, FieldMeta, IdentityFrom, IsColumn, IsProjection, IsProtected, IsRelation, RelationOf, ScopeName, ScopeOf } from "@/core/mark"
 
 /** 方言适配器 */
 export interface Dialect<TK extends DialectKind> {
@@ -23,7 +23,9 @@ export type Fields = Record<string, unknown>
 export type ColumnFields<TFields> = { [K in keyof TFields as IsColumn<TFields[K]> extends true ? K : never]: TFields[K] }
 export type NonColumnFields<TFields> = { [K in keyof TFields as IsColumn<TFields[K]> extends true ? never : K]: TFields[K] }
 export type PayloadFields<TFields> = {
-  [K in keyof NonColumnFields<TFields> as IsProjection<NonColumnFields<TFields>[K]> extends true ? never : K]: NonColumnFields<TFields>[K]
+  [K in keyof NonColumnFields<TFields> as IsProjection<NonColumnFields<TFields>[K]> extends true
+    ? never
+    : IsRelation<NonColumnFields<TFields>[K]> extends true ? never : K]: NonColumnFields<TFields>[K]
 }
 export type ProjectionFields<TFields> = {
   [K in keyof NonColumnFields<TFields> as IsProjection<NonColumnFields<TFields>[K]> extends true ? K : never]: NonColumnFields<TFields>[K]
@@ -110,10 +112,28 @@ export type ProjectionsOf<TRow, TFields> = {
   [K in keyof ProjectionFields<TFields>]: ProjectionValue<TRow, ProjectionFields<TFields>[K]>
 }
 
+/** 关联键 */
+export type RelationKeys<TFields> = {
+  [K in keyof TFields]: IsRelation<TFields[K]> extends true ? K : never
+}[keyof TFields]
+
+/** 关联值: 目标的 DTO, hasMany 为数组 */
+export type RelationValueOf<F> = RelationOf<F> extends { kind: "hasMany", target: () => infer T }
+  ? Array<T extends EntityDefinition<infer TK, infer TN, infer TF, any, any> ? DtoOf<TK, TN, TF> : never>
+  : RelationOf<F> extends { target: () => infer T }
+    ? T extends EntityDefinition<infer TK, infer TN, infer TF, any, any> ? DtoOf<TK, TN, TF> : never
+    : never
+
+/** 关联字段, 未加载时缺省 */
+export type RelationsOf<TFields> = {
+  [K in RelationKeys<TFields>]?: RelationValueOf<TFields[K]>
+}
+
 /** 输出 DTO */
 export type DtoOf<TK extends DialectKind, TName extends string, TFields extends Fields>
   = Pick<RowOf<TK, TName, TFields>, OutboundKeys<TFields> & keyof RowOf<TK, TName, TFields>>
     & ProjectionsOf<RowOf<TK, TName, TFields>, TFields>
+    & RelationsOf<TFields>
 
 /** 创建载荷 */
 export type CreateOf<TK extends DialectKind, TName extends string, TFields extends Fields>
@@ -239,6 +259,7 @@ export interface EntityInput<TK extends DialectKind, TName extends string, TFiel
 export type InstanceOf<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap, TPk extends keyof TFields & string>
   = RowOf<TK, TName, TFields>
     & ProjectionsOf<RowOf<TK, TName, TFields>, TFields>
+    & RelationsOf<TFields>
     & {
       /** 改内存快照, 受保护字段会提示 */
       set: (field: string, value: unknown) => InstanceOf<TK, TName, TFields, TActions, TPk>
@@ -281,6 +302,9 @@ export interface EntityDefinition<TK extends DialectKind, TName extends string, 
   input: EntityInput<TK, TName, TFields, TActions, TPk>
   /** 拆分入参为落库值与载荷 */
   splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
+  /** 加载关联 */
+  populate: (rows: Array<RowOf<TK, TName, TFields>>, keys: ReadonlyArray<RelationKeys<TFields> & string>)
+  => Promise<Array<RowOf<TK, TName, TFields> & RelationsOf<TFields>>>
   /** 分页检索 */
   paginate: (input?: PaginateInput) => Promise<{ items: Array<InstanceOf<TK, TName, TFields, TActions, TPk>>, total: number }>
   /** 按主键取一条 */

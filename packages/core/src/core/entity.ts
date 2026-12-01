@@ -1,7 +1,7 @@
 import type { Column, ColumnBuilderBase, Table } from "drizzle-orm"
 import type { z } from "zod"
 import type { ActionMap } from "@/core/actions"
-import type { CalcProjection, DialectKind, Field, IdentityProjection, Projection } from "@/core/mark"
+import type { CalcProjection, DialectKind, Field, IdentityProjection, Projection, RelationSpec } from "@/core/mark"
 import type { ObjectSchema } from "@/core/schemas"
 import type {
   DefineOptions,
@@ -13,10 +13,11 @@ import type {
   Fields,
   TableOf,
 } from "@/core/types"
+import { z as zod } from "zod"
 import { action, transition } from "@/core/actions"
 import { connect, connected, disconnect } from "@/core/db"
 import { createOperations } from "@/core/execute"
-import { columnValues, protectedKeys, resolveFields, validateProjections } from "@/core/fields"
+import { columnValues, protectedKeys, relationSpecs, resolveFields, validateProjections, validateRelations } from "@/core/fields"
 import { filterShape, joinShape, pageShape, payloadShapes, sortShape, validateQuery } from "@/core/inputs"
 import { createInstance } from "@/core/instance"
 import { calcProjection, identityProjection, mark } from "@/core/mark"
@@ -57,6 +58,54 @@ export function protect<T extends object>(value: T): Field<T, { protect: true }>
   return mark(value, { protect: true }) as Field<T, { protect: true }>
 }
 
+/** 关联选项 */
+export interface RelationOptions {
+  /** 关联列 */
+  foreignKey: string
+  /** 排序字段 */
+  orderBy?: string
+  /** 条数上限 */
+  limit?: number
+}
+
+type AnyTarget = EntityDefinition<any, any, any, any, any>
+
+/** 关联标记: 只存在于类型层 */
+type RelationField<TTarget, TKind extends "belongsTo" | "hasMany"> = Field<
+  Record<never, never>,
+  { relation: RelationSpec & { kind: TKind, target: () => TTarget } }
+>
+
+/** 本表持有外键 */
+export function belongsTo<TTarget extends AnyTarget>(target: () => TTarget, options: RelationOptions): RelationField<TTarget, "belongsTo"> {
+  const value = {}
+  mark(value, {
+    relation: {
+      kind: "belongsTo",
+      target,
+      foreignKey: options.foreignKey,
+      orderBy: options.orderBy,
+      limit: options.limit,
+    },
+  })
+  return value as RelationField<TTarget, "belongsTo">
+}
+
+/** 目标表持有外键 */
+export function hasMany<TTarget extends AnyTarget>(target: () => TTarget, options: RelationOptions): RelationField<TTarget, "hasMany"> {
+  const value = {}
+  mark(value, {
+    relation: {
+      kind: "hasMany",
+      target,
+      foreignKey: options.foreignKey,
+      orderBy: options.orderBy,
+      limit: options.limit,
+    },
+  })
+  return value as RelationField<TTarget, "hasMany">
+}
+
 /** 恒等投影 */
 export function from<S extends string>(source: S): Field<IdentityProjection<S>, { scope: "response" }>
 /** 计算投影 */
@@ -89,6 +138,8 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
   dto: typeof dto
   protect: typeof protect
   from: typeof from
+  belongsTo: typeof belongsTo
+  hasMany: typeof hasMany
   transition: typeof transition
   action: typeof action
   connect: typeof connect
@@ -108,10 +159,22 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
   ): EntityDefinition<TK, TName, TFields, TActions, TPk> {
     const metas = resolveFields(fields)
     validateProjections(metas)
+    validateRelations(name, fields, metas)
     validateQuery(name, options.query, metas)
 
     const table = dialect.table(name, columnValues(fields, metas) as Record<string, ColumnBuilderBase>) as Table & Record<string, any>
-    const schema = buildSchemas(table, fields, metas, protectedKeys(metas)) as unknown as EntitySchemas<TK, TName, TFields>
+    const relationShapes = Object.fromEntries(
+      relationSpecs(fields, metas).map(({ key, spec }) => {
+        const base = zod.lazy(() => (spec.target() as unknown as EntityDefinition<any, any, any, any, any>).schema.response)
+        return [
+          key,
+          spec.kind === "hasMany"
+            ? zod.array(base).optional()
+            : base.optional(),
+        ]
+      }),
+    )
+    const schema = buildSchemas(table, fields, metas, protectedKeys(metas), relationShapes) as unknown as EntitySchemas<TK, TName, TFields>
 
     const primaryKey = (options.primaryKey ?? "id") as TPk
     if (!(primaryKey in fields))
@@ -128,6 +191,7 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       protectedSet: new Set(protectedKeys(metas)),
       actions: actions as ActionMap,
       query: options.query,
+      relations: relationSpecs(fields, metas).map(({ key, spec }) => ({ key, spec })),
     })
 
     const rowShape = (schema.row as unknown as ObjectSchema).shape
@@ -230,6 +294,7 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       update: (async (id: any, patch: any) => wrap(await operations.update(id, patch))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["update"],
       remove: (async (id: any) => wrap(await operations.remove(id))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["remove"],
       dispatch: (async (id: any, action: any, params?: any) => wrap(await operations.dispatch(id, action, params))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["dispatch"],
+      populate: operations.populate as EntityDefinition<TK, TName, TFields, TActions, TPk>["populate"],
       paginate: (async (input: any) => {
         const result = await operations.paginate(input)
         return {
@@ -254,6 +319,8 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
     dto,
     protect,
     from,
+    belongsTo,
+    hasMany,
     transition,
     action,
     connect,

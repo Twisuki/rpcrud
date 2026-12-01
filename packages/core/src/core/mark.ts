@@ -16,10 +16,25 @@ export type ScopeName
 /** 方言 */
 export type DialectKind = "pg" | "mysql" | "sqlite"
 
+/** 关联声明 */
+export interface RelationSpec {
+  /** 方向 */
+  kind: "belongsTo" | "hasMany"
+  /** 目标实体, 延迟解析 */
+  target: () => unknown
+  /** 关联列: belongsTo 是本表外键, hasMany 是目标表外键 */
+  foreignKey: string
+  /** 排序字段 */
+  orderBy?: string
+  /** 条数上限 */
+  limit?: number
+}
+
 /** 字段标记 */
 export interface FieldMark {
   scope?: ScopeName
   protect?: boolean
+  relation?: RelationSpec
 }
 
 /** 带标记的字段条目 */
@@ -64,6 +79,12 @@ export type ScopeOf<F> = MarkOf<F> extends { scope: infer S extends ScopeName }
 /** 是否受保护 */
 export type IsProtected<F> = MarkOf<F> extends { protect: true } ? true : false
 
+/** 是否关联 */
+export type IsRelation<F> = MarkOf<F> extends { relation: RelationSpec } ? true : false
+
+/** 取关联声明 */
+export type RelationOf<F> = MarkOf<F> extends { relation: infer R } ? R : never
+
 /** 范围预设对应的开关 */
 export interface FieldFlags {
   db: boolean
@@ -76,7 +97,7 @@ export interface FieldFlags {
 /** 字段解析结果 */
 export interface FieldMeta {
   /** 值来源 */
-  shape: "column" | "schema" | "projection"
+  shape: "column" | "schema" | "projection" | "relation"
   /** 范围预设 */
   scope: ScopeName
   /** 展开后的开关 */
