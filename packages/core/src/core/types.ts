@@ -74,7 +74,13 @@ export type OutboundKeys<TFields> = {
   [K in keyof TFields]: FlagsOf<ScopeOf<TFields[K]>> extends { outbound: true } ? K : never
 }[keyof TFields]
 
-export type PatchKeyOf<TFields, K> = K extends unknown
+export type ProtectedOf<TFields, K> = K extends unknown
+  ? K extends keyof TFields
+    ? IsProtected<TFields[K]> extends true ? K : never
+    : never
+  : never
+
+type PatchKeyOf<TFields, K> = K extends unknown
   ? K extends keyof TFields
     ? IsColumn<TFields[K]> extends true
       ? IsProtected<TFields[K]> extends true ? never : K
@@ -149,17 +155,110 @@ export interface QueryOptions {
 export type EntityOperation = "get" | "list" | "search" | "create" | "update" | "remove" | "dispatch"
 
 /** 实体定义选项 */
-export interface DefineOptions<TFields extends Fields> {
+export interface DefineOptions<TFields extends Fields, TPk extends keyof TFields & string = Extract<keyof TFields, "id">> {
   /** 主键字段, 缺省 id */
-  primaryKey?: keyof TFields & string
+  primaryKey?: TPk
   /** transition 省略 field 时写入的状态字段 */
   primaryStatus?: keyof TFields & string
   /** 列表与检索的声明 */
   query?: QueryConfig
 }
 
+/** 主键值 */
+export type PkValue<TK extends DialectKind, TName extends string, TFields extends Fields, TPk extends keyof TFields & string>
+  = TableRow<TableOf<TK, TName, TFields>>[TPk & keyof TableRow<TableOf<TK, TName, TFields>>]
+
+type InboundColumnKeys<TFields, K> = K extends unknown
+  ? K extends keyof TFields
+    ? IsColumn<TFields[K]> extends true
+      ? FlagsOf<ScopeOf<TFields[K]>> extends { db: true, inbound: true } ? K : never
+      : never
+    : never
+  : never
+
+type WritableInboundColumnKeys<TFields, K> = K extends unknown
+  ? K extends InboundColumnKeys<TFields, K> ? K extends ProtectedOf<TFields, K> ? never : K : never
+  : never
+
+type InboundPayloadKeys<TFields, K> = K extends unknown
+  ? K extends keyof TFields
+    ? IsColumn<TFields[K]> extends true
+      ? never
+      : FlagsOf<ScopeOf<TFields[K]>> extends { inbound: true } ? K : never
+    : never
+  : never
+
+/** 载荷入参 */
+export type PayloadInputOf<TFields> = {
+  [K in InboundPayloadKeys<TFields, keyof TFields>]: PayloadValue<TFields[K]>
+}
+
+/** 创建入参 */
+export type CreateInputOf<TK extends DialectKind, TName extends string, TFields extends Fields>
+  = Pick<CreateOf<TK, TName, TFields>, InboundColumnKeys<TFields, keyof TFields> & keyof CreateOf<TK, TName, TFields>>
+    & PayloadInputOf<TFields>
+
+/** 更新入参 */
+export type UpdateInputOf<TK extends DialectKind, TName extends string, TFields extends Fields, TPk extends keyof TFields & string>
+  = { [K in TPk]: PkValue<TK, TName, TFields, TPk> }
+    & Partial<Pick<CreateOf<TK, TName, TFields>, WritableInboundColumnKeys<TFields, keyof TFields> & keyof CreateOf<TK, TName, TFields>>>
+    & Partial<PayloadInputOf<TFields>>
+
+/** 列表入参 */
+export interface ListInput {
+  /** 页码 */
+  page?: number
+  /** 每页条数 */
+  size?: number
+  /** 排序 */
+  sort?: Array<{ by: string, dir: "asc" | "desc" }>
+}
+
+/** 检索入参 */
+export interface SearchInput extends ListInput {
+  /** 过滤条件 */
+  filter?: Record<string, Record<string, unknown>>
+}
+
+/** 动作入参 */
+export type DispatchInputOf<TActions extends ActionMap, TAction extends keyof TActions & string, TPk extends string, TPkValue>
+  = { [K in TPk]: TPkValue }
+    & (ActionInput<TActions[TAction]> extends undefined ? unknown : ActionInput<TActions[TAction]>)
+
+/** 入参 schema */
+export interface EntityInput<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap, TPk extends keyof TFields & string> {
+  (op: "get" | "remove"): z.ZodType<PkValue<TK, TName, TFields, TPk>>
+  (op: "list"): z.ZodType<ListInput>
+  (op: "search"): z.ZodType<SearchInput>
+  (op: "create"): z.ZodType<CreateInputOf<TK, TName, TFields>>
+  (op: "update"): z.ZodType<UpdateInputOf<TK, TName, TFields, TPk>>
+  <TAction extends keyof TActions & string>(op: "dispatch", action: TAction): z.ZodType<DispatchInputOf<TActions, TAction, TPk, PkValue<TK, TName, TFields, TPk>>>
+}
+
+/** 实例 */
+export type InstanceOf<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap, TPk extends keyof TFields & string>
+  = RowOf<TK, TName, TFields>
+    & ProjectionsOf<RowOf<TK, TName, TFields>, TFields>
+    & {
+      /** 改内存快照, 受保护字段会提示 */
+      set: (field: string, value: unknown) => InstanceOf<TK, TName, TFields, TActions, TPk>
+      /** 落库更新, 返回新快照 */
+      update: (patch: PatchOf<TK, TName, TFields>) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk>>
+      /** 触发动作, 返回新快照 */
+      dispatch: <TAction extends keyof TActions & string>(
+        action: TAction,
+        params?: ActionInput<TActions[TAction]>,
+      ) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk>>
+      /** 删除自身 */
+      remove: () => Promise<void>
+      /** 全部运行时字段 */
+      toJSON: () => Record<string, unknown>
+      /** 传输层 DTO */
+      toResponse: () => DtoOf<TK, TName, TFields>
+    }
+
 /** 实体定义 */
-export interface EntityDefinition<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap> {
+export interface EntityDefinition<TK extends DialectKind, TName extends string, TFields extends Fields, TActions extends ActionMap = Record<never, never>, TPk extends keyof TFields & string = Extract<keyof TFields, "id">> {
   /** 表名 */
   readonly name: TName
   /** 表 */
@@ -171,7 +270,7 @@ export interface EntityDefinition<TK extends DialectKind, TName extends string, 
   /** 动作表 */
   readonly actions: TActions
   /** 主键字段 */
-  readonly primaryKey: keyof TFields & string
+  readonly primaryKey: TPk
   /** transition 缺省写入的状态字段 */
   readonly primaryStatus: (keyof TFields & string) | undefined
   /** 派生 schema */
@@ -179,27 +278,27 @@ export interface EntityDefinition<TK extends DialectKind, TName extends string, 
   /** 列表与检索的声明 */
   readonly queryConfig: QueryConfig | undefined
   /** 按操作派生入参 */
-  input: (op: EntityOperation, action?: keyof TActions & string) => z.ZodType
+  input: EntityInput<TK, TName, TFields, TActions, TPk>
   /** 拆分入参为落库值与载荷 */
   splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
   /** 分页检索 */
-  paginate: (input?: PaginateInput) => Promise<{ items: TableRow<TableOf<TK, TName, TFields>>[], total: number }>
+  paginate: (input?: PaginateInput) => Promise<{ items: Array<InstanceOf<TK, TName, TFields, TActions, TPk>>, total: number }>
   /** 按主键取一条 */
-  get: (id: string | number) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  get: (id: PkValue<TK, TName, TFields, TPk>) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk> | null>
   /** 按条件查询 */
-  query: (options?: QueryOptions) => Promise<TableRow<TableOf<TK, TName, TFields>>[]>
+  query: (options?: QueryOptions) => Promise<Array<InstanceOf<TK, TName, TFields, TActions, TPk>>>
   /** 创建一行 */
-  create: (input: CreateOf<TK, TName, TFields>) => Promise<TableRow<TableOf<TK, TName, TFields>>>
+  create: (input: CreateOf<TK, TName, TFields>) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk>>
   /** 按主键部分更新 */
-  update: (id: string | number, patch: PatchOf<TK, TName, TFields>) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  update: (id: PkValue<TK, TName, TFields, TPk>, patch: PatchOf<TK, TName, TFields>) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk> | null>
   /** 按主键删除 */
-  remove: (id: string | number) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  remove: (id: PkValue<TK, TName, TFields, TPk>) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk> | null>
   /** 触发动作 */
   dispatch: <TAction extends keyof TActions & string>(
-    id: string | number,
+    id: PkValue<TK, TName, TFields, TPk>,
     action: TAction,
     params?: ActionInput<TActions[TAction]>,
-  ) => Promise<TableRow<TableOf<TK, TName, TFields>> | null>
+  ) => Promise<InstanceOf<TK, TName, TFields, TActions, TPk> | null>
   /** 序列化为 DTO */
   toDto: (row: TableRow<TableOf<TK, TName, TFields>>) => DtoOf<TK, TName, TFields>
 }

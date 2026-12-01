@@ -18,6 +18,7 @@ import { connect, connected, disconnect } from "@/core/db"
 import { createOperations } from "@/core/execute"
 import { columnValues, protectedKeys, resolveFields, validateProjections } from "@/core/fields"
 import { filterShape, joinShape, pageShape, payloadShapes, sortShape, validateQuery } from "@/core/inputs"
+import { createInstance } from "@/core/instance"
 import { calcProjection, identityProjection, mark } from "@/core/mark"
 import { buildSchemas } from "@/core/schemas"
 
@@ -69,12 +70,17 @@ export function from(source: string | z.ZodType, resolve?: (row: Record<string, 
 
 /** 定义实体: 表, 字段元数据, 动作与派生 schema */
 export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
-  define: <TName extends string, TFields extends Fields, TActions extends ActionMap = Record<never, never>>(
+  define: <
+    TName extends string,
+    TFields extends Fields,
+    TActions extends ActionMap = Record<never, never>,
+    TPk extends keyof TFields & string = Extract<keyof TFields, "id">,
+  >(
     name: TName,
     fields: TFields,
     actions?: TActions,
-    options?: DefineOptions<TFields>,
-  ) => EntityDefinition<TK, TName, TFields, TActions>
+    options?: DefineOptions<TFields, TPk>,
+  ) => EntityDefinition<TK, TName, TFields, TActions, TPk>
   internal: typeof internal
   writeOnly: typeof writeOnly
   readOnly: typeof readOnly
@@ -93,12 +99,13 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
     TName extends string,
     TFields extends Fields,
     TActions extends ActionMap = Record<never, never>,
+    TPk extends keyof TFields & string = Extract<keyof TFields, "id">,
   >(
     name: TName,
     fields: TFields,
     actions: TActions = {} as TActions,
-    options: DefineOptions<TFields> = {},
-  ): EntityDefinition<TK, TName, TFields, TActions> {
+    options: DefineOptions<TFields, TPk> = {},
+  ): EntityDefinition<TK, TName, TFields, TActions, TPk> {
     const metas = resolveFields(fields)
     validateProjections(metas)
     validateQuery(name, options.query, metas)
@@ -106,7 +113,7 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
     const table = dialect.table(name, columnValues(fields, metas) as Record<string, ColumnBuilderBase>) as Table & Record<string, any>
     const schema = buildSchemas(table, fields, metas, protectedKeys(metas)) as unknown as EntitySchemas<TK, TName, TFields>
 
-    const primaryKey = options.primaryKey ?? "id"
+    const primaryKey = (options.primaryKey ?? "id") as TPk
     if (!(primaryKey in fields))
       throw new Error(`primary key "${primaryKey}" is not a field of "${name}"`)
 
@@ -196,6 +203,18 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       return { values: columns, payload: extras }
     }
 
+    const wrap = (row: Record<string, any> | null): any => row
+      ? createInstance({
+          fields,
+          fieldMeta: metas,
+          primaryKey,
+          update: operations.update,
+          dispatch: operations.dispatch,
+          remove: operations.remove,
+          toDto: operations.toDto,
+        }, row)
+      : null
+
     return {
       name,
       table: table as unknown as TableOf<TK, TName, TFields>,
@@ -205,17 +224,23 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       primaryKey,
       primaryStatus: options.primaryStatus,
       schema,
-      get: operations.get as EntityDefinition<TK, TName, TFields, TActions>["get"],
-      query: operations.query as EntityDefinition<TK, TName, TFields, TActions>["query"],
-      create: operations.create as EntityDefinition<TK, TName, TFields, TActions>["create"],
-      update: operations.update as EntityDefinition<TK, TName, TFields, TActions>["update"],
-      remove: operations.remove as EntityDefinition<TK, TName, TFields, TActions>["remove"],
-      dispatch: operations.dispatch as EntityDefinition<TK, TName, TFields, TActions>["dispatch"],
-      paginate: operations.paginate as EntityDefinition<TK, TName, TFields, TActions>["paginate"],
+      get: (async (id: any) => wrap(await operations.get(id))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["get"],
+      query: (async (options: any) => (await operations.query(options)).map(row => wrap(row))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["query"],
+      create: (async (input: any) => wrap(await operations.create(input))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["create"],
+      update: (async (id: any, patch: any) => wrap(await operations.update(id, patch))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["update"],
+      remove: (async (id: any) => wrap(await operations.remove(id))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["remove"],
+      dispatch: (async (id: any, action: any, params?: any) => wrap(await operations.dispatch(id, action, params))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["dispatch"],
+      paginate: (async (input: any) => {
+        const result = await operations.paginate(input)
+        return {
+          items: result.items.map((row: any) => wrap(row)),
+          total: result.total,
+        }
+      }) as EntityDefinition<TK, TName, TFields, TActions, TPk>["paginate"],
       queryConfig: options.query,
-      input: input as EntityDefinition<TK, TName, TFields, TActions>["input"],
-      splitInput: splitInput as EntityDefinition<TK, TName, TFields, TActions>["splitInput"],
-      toDto: operations.toDto as EntityDefinition<TK, TName, TFields, TActions>["toDto"],
+      input: input as unknown as EntityDefinition<TK, TName, TFields, TActions, TPk>["input"],
+      splitInput: splitInput as EntityDefinition<TK, TName, TFields, TActions, TPk>["splitInput"],
+      toDto: operations.toDto as EntityDefinition<TK, TName, TFields, TActions, TPk>["toDto"],
     }
   }
 

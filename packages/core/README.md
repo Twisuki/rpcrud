@@ -97,6 +97,21 @@ UserEntity.toDto(user)
 - `toDto` 按 `schema.response` 序列化
 - 未绑定时调用以上操作直接抛错
 
+Operations return immutable snapshots:
+
+```ts
+const user = await UserEntity.get(1)
+user!.name // row value
+user!.toJSON() // every runtime field, internal included
+user!.toResponse() // DTO, internal excluded
+await user!.update({ name: "b" }) // new snapshot, the old one is untouched
+await user!.dispatch("activate")
+await user!.remove()
+user!.set("name", "c") // snapshot only, protected fields just warn
+```
+
+Projections are exposed as getters, so `user.suspendReason` works without touching the response schema.
+
 Any drizzle driver works: `entity.connect(db)` accepts a pg, mysql or sqlite handle.
 
 ## Endpoint

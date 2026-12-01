@@ -1,5 +1,17 @@
 import type { z } from "zod"
-import type { EntityDefinition } from "@/core/types"
+import type { ActionMap } from "@/core/actions"
+import type { DialectKind } from "@/core/mark"
+import type {
+  CreateInputOf,
+  DispatchInputOf,
+  DtoOf,
+  EntityDefinition,
+  Fields,
+  ListInput,
+  PkValue,
+  SearchInput,
+  UpdateInputOf,
+} from "@/core/types"
 import { eq } from "drizzle-orm"
 import { z as zod } from "zod"
 import { connected } from "@/core/db"
@@ -29,18 +41,18 @@ export type ClientMiddleware = (
 /** 端点种类 */
 export type EndpointKind = "query" | "mutation"
 
-/** 端点定义 */
-export interface EndpointDef<TIn extends z.ZodType = z.ZodType, TOut extends z.ZodType | undefined = z.ZodType | undefined> {
+/** 端点定义, 类型参数是值而不是 schema */
+export interface EndpointDef<TIn = unknown, TOut = unknown> {
   /** 路由名, 形如 `namespace.key` */
   readonly name: string
   /** 端点种类 */
   readonly kind: EndpointKind
   /** 入参 schema */
-  readonly input: TIn
+  readonly input: z.ZodType<TIn>
   /** 出参 schema */
-  readonly output: TOut
+  readonly output: z.ZodType<TOut> | undefined
   /** 服务端处理 */
-  readonly handler: (args: { input: z.output<TIn>, ctx: any }) => Promise<any> | any
+  readonly handler: (args: { input: TIn, ctx: any }) => Promise<TOut> | TOut
   /** 服务端中间件 */
   readonly middleware: ServerMiddleware[]
   /** 客户端中间件 */
@@ -48,8 +60,8 @@ export interface EndpointDef<TIn extends z.ZodType = z.ZodType, TOut extends z.Z
 }
 
 /** 端点: 可直接调用, 同时携带服务端定义 */
-export type Endpoint<TIn extends z.ZodType = z.ZodType, TOut extends z.ZodType | undefined = z.ZodType | undefined>
-  = ((input: z.input<TIn>) => Promise<z.output<TOut>>) & {
+export type Endpoint<TIn = unknown, TOut = unknown>
+  = ((input: TIn) => Promise<TOut>) & {
     /** 服务端定义 */
     readonly def: EndpointDef<TIn, TOut>
     /** 追加服务端中间件 */
@@ -61,15 +73,15 @@ export type Endpoint<TIn extends z.ZodType = z.ZodType, TOut extends z.ZodType |
   }
 
 /** 自定义端点选项 */
-export interface EndpointOptions<TIn extends z.ZodType, TOut extends z.ZodType | undefined> {
+export interface EndpointOptions<TIn, TOut> {
   /** 路由名, 形如 `namespace.key` */
   name: string
   /** 入参 schema */
-  input: TIn
+  input: z.ZodType<TIn>
   /** 出参 schema */
-  output?: TOut
+  output?: z.ZodType<TOut>
   /** 服务端处理 */
-  handler: (args: { input: z.output<TIn>, ctx: any }) => Promise<any> | any
+  handler: (args: { input: TIn, ctx: any }) => Promise<TOut> | TOut
   /** 服务端中间件 */
   middleware?: ServerMiddleware[]
   /** 客户端中间件 */
@@ -92,10 +104,10 @@ const clientMiddleware: ClientMiddleware[] = []
 let transport: ((name: string, input: unknown) => Promise<unknown>) | undefined
 let mounted: Endpoint<any, any>[] = []
 
-function createEndpoint<TIn extends z.ZodType, TOut extends z.ZodType | undefined>(
+function createEndpoint<TIn, TOut>(
   def: EndpointDef<TIn, TOut>,
 ): Endpoint<TIn, TOut> {
-  const callable = ((input: z.input<TIn>) => callRemote(def, input)) as Endpoint<TIn, TOut>
+  const callable = ((input: TIn) => callRemote(def, input)) as Endpoint<TIn, TOut>
   Object.assign(callable, {
     def,
     use: (middleware: ServerMiddleware) => createEndpoint({
@@ -111,7 +123,7 @@ function createEndpoint<TIn extends z.ZodType, TOut extends z.ZodType | undefine
   return callable
 }
 
-async function callRemote<TIn extends z.ZodType, TOut extends z.ZodType | undefined>(
+async function callRemote<TIn, TOut>(
   def: EndpointDef<TIn, TOut>,
   input: unknown,
 ): Promise<any> {
@@ -131,7 +143,7 @@ async function callRemote<TIn extends z.ZodType, TOut extends z.ZodType | undefi
 }
 
 /** 定义 query 端点 */
-export function query<TIn extends z.ZodType, TOut extends z.ZodType | undefined = undefined>(
+export function query<TIn, TOut = unknown>(
   options: EndpointOptions<TIn, TOut>,
 ): Endpoint<TIn, TOut> {
   return createEndpoint({
@@ -146,7 +158,7 @@ export function query<TIn extends z.ZodType, TOut extends z.ZodType | undefined 
 }
 
 /** 定义 mutation 端点 */
-export function mutation<TIn extends z.ZodType, TOut extends z.ZodType | undefined = undefined>(
+export function mutation<TIn, TOut = unknown>(
   options: EndpointOptions<TIn, TOut>,
 ): Endpoint<TIn, TOut> {
   return createEndpoint({
@@ -164,7 +176,7 @@ export function mutation<TIn extends z.ZodType, TOut extends z.ZodType | undefin
 export function group<TEntries extends Record<string, Endpoint<any, any> | false>>(
   options: GroupOptions,
   entries: TEntries,
-): { [K in keyof TEntries]: TEntries[K] extends Endpoint<infer TIn, infer TOut> ? Endpoint<TIn, TOut> : false } {
+): TEntries {
   const result: Record<string, Endpoint<any, any> | false> = {}
   for (const [key, entry] of Object.entries(entries)) {
     if (entry === false) {
@@ -187,14 +199,49 @@ export function group<TEntries extends Record<string, Endpoint<any, any> | false
   return result as never
 }
 
-/** 类型别名, 简化糖函数的签名 */
-type AnyEntity = EntityDefinition<any, any, any, any>
+/** 实体能力: 结构类型, 供实现签名使用 */
+interface AnyEntity {
+  name: string
+  primaryKey: string
+  table: any
+  fields: any
+  fieldMeta: any
+  schema: any
+  input: any
+  splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
+  paginate: (input?: any) => Promise<{ items: any[], total: number }>
+  get: (id: any) => Promise<any>
+  query: (options?: any) => Promise<any[]>
+  create: (input: any) => Promise<any>
+  update: (id: any, patch: any) => Promise<any>
+  remove: (id: any) => Promise<any>
+  dispatch: (id: any, action: any, params?: any) => Promise<any>
+  toDto: (row: any) => any
+}
+
+/** 分页结果 */
+interface Paged<D> {
+  items: D[]
+  total: number
+}
+
+/** 实体参数 */
+type Entity<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>
+  = EntityDefinition<TK, TN, TF, TA, TPk>
 
 /** 按主键取一条 */
-export function get(entity: AnyEntity, options: { by?: string } = {}): Endpoint<any, any> {
-  const by = options.by
+export function get<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<PkValue<TK, TN, TF, TPk>, DtoOf<TK, TN, TF> | null>
+/** 按指定字段取一条 */
+export function get<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+  options: { by: string },
+): Endpoint<unknown, DtoOf<TK, TN, TF> | null>
+export function get(entity: any, options?: any): any {
+  const by = options?.by as string | undefined
   const input = by
-    ? (entity.schema.row as unknown as { shape: Record<string, z.ZodType> }).shape[by]
+    ? (entity.schema.row as { shape: Record<string, z.ZodType> }).shape[by]
     : entity.input("get")
 
   return createEndpoint({
@@ -211,7 +258,7 @@ export function get(entity: AnyEntity, options: { by?: string } = {}): Endpoint<
         ? await entity.query({
             where: eq((entity.table as Record<string, any>)[by], key),
             limit: 1,
-          }).then(rows => rows[0] ?? null)
+          }).then((rows: any[]) => rows[0] ?? null)
         : await entity.get(key)
       return row
         ? entity.toDto(row)
@@ -223,7 +270,9 @@ export function get(entity: AnyEntity, options: { by?: string } = {}): Endpoint<
 }
 
 /** 列表 */
-export function list(entity: AnyEntity): Endpoint<any, any> {
+export function list<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<ListInput, Paged<DtoOf<TK, TN, TF>>> {
   return createEndpoint({
     name: `${entity.name}.list`,
     kind: "query",
@@ -233,9 +282,9 @@ export function list(entity: AnyEntity): Endpoint<any, any> {
       total: zod.number(),
     }),
     handler: async ({ input }) => {
-      const { items, total } = await entity.paginate(input as never)
+      const { items, total } = await (entity as unknown as AnyEntity).paginate(input)
       return {
-        items: items.map(row => entity.toDto(row)),
+        items: items.map((row: any) => entity.toDto(row)),
         total,
       }
     },
@@ -245,7 +294,9 @@ export function list(entity: AnyEntity): Endpoint<any, any> {
 }
 
 /** 检索 */
-export function search(entity: AnyEntity): Endpoint<any, any> {
+export function search<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<SearchInput, Paged<DtoOf<TK, TN, TF>>> {
   return createEndpoint({
     name: `${entity.name}.search`,
     kind: "query",
@@ -255,9 +306,9 @@ export function search(entity: AnyEntity): Endpoint<any, any> {
       total: zod.number(),
     }),
     handler: async ({ input }) => {
-      const { items, total } = await entity.paginate(input as never)
+      const { items, total } = await (entity as unknown as AnyEntity).paginate(input)
       return {
-        items: items.map(row => entity.toDto(row)),
+        items: items.map((row: any) => entity.toDto(row)),
         total,
       }
     },
@@ -267,15 +318,18 @@ export function search(entity: AnyEntity): Endpoint<any, any> {
 }
 
 /** 创建 */
-export function create(entity: AnyEntity): Endpoint<any, any> {
+export function create<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<CreateInputOf<TK, TN, TF>, DtoOf<TK, TN, TF>> {
+  const target = entity as unknown as AnyEntity
   return createEndpoint({
-    name: `${entity.name}.create`,
+    name: `${target.name}.create`,
     kind: "mutation",
-    input: entity.input("create"),
-    output: entity.schema.response,
+    input: target.input("create"),
+    output: target.schema.response,
     handler: async ({ input }) => {
-      const { values } = entity.splitInput(input as Record<string, unknown>)
-      return entity.toDto(await entity.create(values as never))
+      const { values } = target.splitInput(input as unknown as Record<string, unknown>)
+      return target.toDto(await target.create(values))
     },
     middleware: [],
     clientMiddleware: [],
@@ -283,22 +337,24 @@ export function create(entity: AnyEntity): Endpoint<any, any> {
 }
 
 /** 更新 */
-export function update(entity: AnyEntity): Endpoint<any, any> {
+export function update<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<UpdateInputOf<TK, TN, TF, TPk>, DtoOf<TK, TN, TF> | null> {
+  const target = entity as unknown as AnyEntity
   return createEndpoint({
-    name: `${entity.name}.update`,
+    name: `${target.name}.update`,
     kind: "mutation",
-    input: entity.input("update"),
+    input: target.input("update"),
     output: zod.union([
-      entity.schema.response,
+      target.schema.response,
       zod.null(),
     ]),
     handler: async ({ input }) => {
-      const source = input as Record<string, unknown>
-      const { values } = entity.splitInput(source)
-      const id = source[entity.primaryKey] as string | number
-      const row = await entity.update(id, values as never)
+      const source = input as unknown as Record<string, unknown>
+      const { values } = target.splitInput(source)
+      const row = await target.update(source[target.primaryKey], values)
       return row
-        ? entity.toDto(row)
+        ? target.toDto(row)
         : null
     },
     middleware: [],
@@ -307,20 +363,22 @@ export function update(entity: AnyEntity): Endpoint<any, any> {
 }
 
 /** 删除 */
-export function remove(entity: AnyEntity): Endpoint<any, any> {
+export function remove<TK extends DialectKind, TN extends string, TF extends Fields, TA extends ActionMap, TPk extends keyof TF & string>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+): Endpoint<PkValue<TK, TN, TF, TPk>, DtoOf<TK, TN, TF> | null> {
+  const target = entity as unknown as AnyEntity
   return createEndpoint({
-    name: `${entity.name}.remove`,
+    name: `${target.name}.remove`,
     kind: "mutation",
-    input: entity.input("remove"),
+    input: target.input("remove"),
     output: zod.union([
-      entity.schema.response,
+      target.schema.response,
       zod.null(),
     ]),
     handler: async ({ input }) => {
-      const id = (input as Record<string, unknown>)[entity.primaryKey] as string | number
-      const row = await entity.remove(id)
+      const row = await target.remove(input)
       return row
-        ? entity.toDto(row)
+        ? target.toDto(row)
         : null
     },
     middleware: [],
@@ -329,20 +387,31 @@ export function remove(entity: AnyEntity): Endpoint<any, any> {
 }
 
 /** 触发动作 */
-export function dispatch(entity: AnyEntity, action: string): Endpoint<any, any> {
+export function dispatch<
+  TK extends DialectKind,
+  TN extends string,
+  TF extends Fields,
+  TA extends ActionMap,
+  TPk extends keyof TF & string,
+  TAction extends keyof TA & string,
+>(
+  entity: Entity<TK, TN, TF, TA, TPk>,
+  action: TAction,
+): Endpoint<DispatchInputOf<TA, TAction, TPk, PkValue<TK, TN, TF, TPk>>, DtoOf<TK, TN, TF> | null> {
+  const target = entity as unknown as AnyEntity
   return createEndpoint({
-    name: `${entity.name}.${action}`,
+    name: `${target.name}.${action}`,
     kind: "mutation",
-    input: entity.input("dispatch", action as never),
+    input: target.input("dispatch", action),
     output: zod.union([
-      entity.schema.response,
+      target.schema.response,
       zod.null(),
     ]),
     handler: async ({ input }) => {
-      const { [entity.primaryKey]: id, ...params } = input as Record<string, unknown>
-      const row = await entity.dispatch(id as string | number, action as never, params as never)
+      const { [target.primaryKey]: id, ...params } = input as unknown as Record<string, unknown>
+      const row = await target.dispatch(id, action, params)
       return row
-        ? entity.toDto(row)
+        ? target.toDto(row)
         : null
     },
     middleware: [],

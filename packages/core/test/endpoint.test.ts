@@ -112,6 +112,68 @@ describe("endpoint - 入参派生", () => {
   })
 })
 
+describe("endpoint - 客户端类型", () => {
+  it("实体入口带出精确的出参与入参类型", async () => {
+    const client = await setup()
+    const User = defineUser()
+    const userApi = endpoint.group({ namespace: "users" }, {
+      get: endpoint.get(User),
+      list: endpoint.list(User),
+      create: endpoint.create(User),
+      remove: endpoint.remove(User),
+      activate: endpoint.dispatch(User, "activate"),
+      suspend: endpoint.dispatch(User, "suspend"),
+    })
+
+    type Got = Awaited<ReturnType<typeof userApi.get>>
+    type GetIn = Parameters<typeof userApi.get>[0]
+    type SuspendIn = Parameters<typeof userApi.suspend>[0]
+    type CreateIn = Parameters<typeof userApi.create>[0]
+
+    const dto: Got = {
+      id: 1,
+      name: "a",
+      age: 0,
+      status: "pending",
+    }
+    const key: GetIn = 1
+    const suspend: SuspendIn = { id: 1, reason: "spam" }
+    const create: CreateIn = { name: "a", password: "secret" }
+
+    // @ts-expect-error dto 不含 internal 字段
+    const withInternal: Got = { ...dto, passwordHash: "x" }
+
+    // @ts-expect-error 主键必须是数字
+    const wrongKey: GetIn = "1"
+
+    // @ts-expect-error suspend 需要 reason
+    const missingReason: SuspendIn = { id: 1 }
+
+    // @ts-expect-error 创建需要密码载荷
+    const noPassword: CreateIn = { name: "a" }
+
+    const page: Awaited<ReturnType<typeof userApi.list>> = {
+      items: [dto],
+      total: 1,
+    }
+
+    expect(userApi.get).toBeTypeOf("function")
+    expect([
+      dto,
+      key,
+      suspend,
+      create,
+      withInternal,
+      wrongKey,
+      missingReason,
+      noPassword,
+      page,
+    ]).toHaveLength(9)
+
+    await client.close()
+  })
+})
+
 describe("endpoint - 分组与挂载", () => {
   it("名字由命名空间与键推导, false 表示禁用", () => {
     const userApi = endpoint.group(
@@ -245,7 +307,7 @@ describe("endpoint - 两端中间件", () => {
 
 let routes: Endpoint[] = []
 
-function mountAndRoute(_entries: Record<string, Endpoint | false>): void {
+function mountAndRoute(_entries: Record<string, Endpoint<any, any> | false>): void {
   routes = endpoint.mount(_entries)
   endpoint.transport((name, input) => {
     const target = routes.find(item => item.def.name === name)
