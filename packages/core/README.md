@@ -146,6 +146,41 @@ const user = await userApi.get(1)
 - `query` / `mutation` 是原语, 实体入口只是语法糖
 - `list` / `search` 的入参来自实体的 `options.query`
 - 入参 strict 校验, 出参在中间件之内校验, 信封由服务端中间件加, 客户端中间件拆
+- 读操作与 `create` / `update` / `dispatch` 都接受 `{ with }`, 命中的关联在出参类型上收窄为必填
+
+### App
+
+`endpoint` 是默认实例, 每个实例持有自己的中间件, 传输与挂载表. 需要隔离两套端点时用工厂:
+
+```ts
+import { createEndpointApp } from "@rpcrud/core/pg"
+
+const app = createEndpointApp({
+  middleware: [auth]
+})
+const adminApi = app.group({ namespace: "admin.users" }, {
+  get: app.get(UserEntity),
+})
+app.mount(adminApi)
+```
+
+- 端点携带创建它的 app, 因此 `invoke` 与客户端调用都走同一个 app 的中间件与传输
+- `mount` 拒绝混入其它 app 的端点
+- 数据库绑定仍然是全局的: 一个进程一套 `entity.connect(db)`
+
+### Errors
+
+所有失败都是 `endpoint.Error` (`EndpointError`), 带 `code`, `status`, 可选 `issues`. 实体层与端点层共用同一套码:
+
+| 场景                          | code                    | status          |
+| ----------------------------- | ----------------------- | --------------- |
+| 入参校验失败                  | `UNPROCESSABLE_CONTENT` | 422             |
+| 写受保护字段                  | `PROTECTED_FIELD`       | 409             |
+| 动作前置状态不符 / guard 拒绝 | `CONFLICT`              | 409             |
+| 未绑定数据库                  | `NO_DATABASE`           | 500             |
+| 出参校验失败                  | `INVALID_OUTPUT`        | 500             |
+| 定义或挂载配置错误            | `INVALID_ENDPOINT` 等   | 500             |
+| 其余未知异常                  | `INTERNAL_SERVER_ERROR` | 500, 不泄露细节 |
 
 ## HTTP transport
 

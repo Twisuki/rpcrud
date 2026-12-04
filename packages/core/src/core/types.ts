@@ -135,6 +135,10 @@ export type DtoOf<TK extends DialectKind, TName extends string, TFields extends 
     & ProjectionsOf<RowOf<TK, TName, TFields>, TFields>
     & RelationsOf<TFields>
 
+/** 已加载的关联收窄为必填 */
+export type WithOf<TDto, TKeys extends readonly string[]>
+  = TDto & Required<Pick<TDto, TKeys[number] & keyof TDto>>
+
 /** 创建载荷 */
 export type CreateOf<TK extends DialectKind, TName extends string, TFields extends Fields>
   = TableInsert<TableOf<TK, TName, TFields>>
@@ -303,8 +307,8 @@ export interface EntityDefinition<TK extends DialectKind, TName extends string, 
   /** 拆分入参为落库值与载荷 */
   splitInput: (input: Record<string, unknown>) => { values: Record<string, unknown>, payload: Record<string, unknown> }
   /** 加载关联 */
-  populate: (rows: Array<RowOf<TK, TName, TFields>>, keys: ReadonlyArray<RelationKeys<TFields> & string>)
-  => Promise<Array<RowOf<TK, TName, TFields> & RelationsOf<TFields>>>
+  populate: (rows: ReadonlyArray<RowOf<TK, TName, TFields>>, keys: ReadonlyArray<RelationKeys<TFields> & string>)
+  => Promise<Array<InstanceOf<TK, TName, TFields, TActions, TPk>>>
   /** 分页检索 */
   paginate: (input?: PaginateInput) => Promise<{ items: Array<InstanceOf<TK, TName, TFields, TActions, TPk>>, total: number }>
   /** 按主键取一条 */

@@ -1,4 +1,5 @@
 import type { z } from "zod"
+import type { FieldMeta } from "@/core/mark"
 
 type Row = Record<string, any>
 
@@ -52,3 +53,49 @@ export type ActionInput<A> = A extends { params?: infer P }
 export type ActionOutput<A> = A extends { params?: infer P }
   ? P extends z.ZodType ? z.output<P> : undefined
   : undefined
+
+/** 保留的端点操作名 */
+const reserved = new Set([
+  "get",
+  "list",
+  "search",
+  "create",
+  "update",
+  "remove",
+  "dispatch",
+])
+
+/** 校验动作声明 */
+export function validateActions(
+  name: string,
+  actions: ActionMap,
+  metas: Record<string, FieldMeta>,
+  primaryStatus?: string,
+): void {
+  if (primaryStatus !== undefined && !metas[primaryStatus])
+    throw new Error(`primaryStatus "${primaryStatus}" is not a field of "${name}"`)
+
+  for (const [key, definition] of Object.entries(actions)) {
+    if (reserved.has(key))
+      throw new Error(`action "${key}" of "${name}" collides with an entity operation`)
+
+    const params = definition.params as { shape?: unknown } | undefined
+    if (params && !params.shape)
+      throw new Error(`action "${key}" of "${name}" must declare an object schema as params`)
+
+    if (definition.type === "transition") {
+      const field = definition.field ?? primaryStatus
+      if (!field)
+        throw new Error(`action "${key}" of "${name}" needs a field or a primaryStatus to migrate`)
+      const meta = metas[field]
+      if (!meta)
+        throw new Error(`action "${key}" of "${name}" points at missing field "${field}"`)
+      if (!meta.flags.db)
+        throw new Error(`action "${key}" of "${name}" needs a database field, got "${field}"`)
+      continue
+    }
+
+    if (typeof definition.apply !== "function")
+      throw new TypeError(`action "${key}" of "${name}" needs an apply function`)
+  }
+}

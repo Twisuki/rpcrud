@@ -14,7 +14,7 @@ import type {
   TableOf,
 } from "@/core/types"
 import { z as zod } from "zod"
-import { action, transition } from "@/core/actions"
+import { action, transition, validateActions } from "@/core/actions"
 import { connect, connected, disconnect } from "@/core/db"
 import { createOperations } from "@/core/execute"
 import { columnValues, protectedKeys, relationSpecs, resolveFields, validateProjections, validateRelations } from "@/core/fields"
@@ -159,6 +159,7 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
   ): EntityDefinition<TK, TName, TFields, TActions, TPk> {
     const metas = resolveFields(fields)
     validateProjections(metas)
+    validateActions(name, actions, metas, options.primaryStatus)
     validateRelations(name, fields, metas)
     validateQuery(name, options.query, metas)
 
@@ -179,6 +180,8 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
     const primaryKey = (options.primaryKey ?? "id") as TPk
     if (!(primaryKey in fields))
       throw new Error(`primary key "${primaryKey}" is not a field of "${name}"`)
+    if (!metas[primaryKey].flags.db)
+      throw new Error(`primary key "${primaryKey}" of "${name}" is not a database field`)
 
     const operations = createOperations({
       dialect,
@@ -294,7 +297,8 @@ export function createEntity<TK extends DialectKind>(dialect: Dialect<TK>): {
       update: (async (id: any, patch: any) => wrap(await operations.update(id, patch))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["update"],
       remove: (async (id: any) => wrap(await operations.remove(id))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["remove"],
       dispatch: (async (id: any, action: any, params?: any) => wrap(await operations.dispatch(id, action, params))) as EntityDefinition<TK, TName, TFields, TActions, TPk>["dispatch"],
-      populate: operations.populate as EntityDefinition<TK, TName, TFields, TActions, TPk>["populate"],
+      populate: (async (rows: readonly any[], keys: readonly string[]) =>
+        (await operations.populate([...rows], keys)).map(row => wrap(row))) as unknown as EntityDefinition<TK, TName, TFields, TActions, TPk>["populate"],
       paginate: (async (input: any) => {
         const result = await operations.paginate(input)
         return {
@@ -342,9 +346,11 @@ export type {
   EntitySchemas,
   FieldMetas,
   Fields,
+  InstanceOf,
   PatchOf,
   QueryOptions,
   RowOf,
   TableOf,
   TableRow,
+  WithOf,
 } from "@/core/types"

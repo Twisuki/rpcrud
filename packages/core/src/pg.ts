@@ -6,5 +6,7 @@ export const entity = createEntity(pgDialect)
 
 export type { Database } from "@/core/db"
 export type * from "@/core/entity"
+export type { ErrorCodeName } from "@/core/error"
 export type * from "@/core/mark"
-export { endpoint } from "@/endpoint"
+export { createEndpointApp, endpoint, EndpointError } from "@/endpoint"
+export type * from "@/endpoint"

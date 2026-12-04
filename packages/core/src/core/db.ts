@@ -1,6 +1,7 @@
 import type { MySqlDatabase, MySqlQueryResultHKT } from "drizzle-orm/mysql-core"
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core"
+import { EndpointError, ErrorCode } from "@/core/error"
 
 /** 可绑定的数据库句柄: 任一 drizzle 驱动 */
 export type Database
@@ -23,7 +24,7 @@ export function disconnect(): void {
 /** 当前数据库, 未绑定时抛错 */
 export function current(): Database {
   if (!handle)
-    throw new Error("no database bound: call entity.connect(db) before using entity operations")
+    throw new EndpointError("no database bound: call entity.connect(db) before using entity operations", ErrorCode.noDatabase, 500)
   return handle
 }
 

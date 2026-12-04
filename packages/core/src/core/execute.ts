@@ -7,6 +7,7 @@ import type { ObjectSchema } from "@/core/schemas"
 import type { Dialect } from "@/core/types"
 import { and, asc, count, desc, eq, gte, inArray, like, lte } from "drizzle-orm"
 import { current } from "@/core/db"
+import { EndpointError, ErrorCode } from "@/core/error"
 
 /** 执行上下文: 由 define 组装后交给操作层 */
 export interface OperationContext {
@@ -106,7 +107,7 @@ export function createOperations(context: OperationContext): Operations {
   async function update(id: string | number, patch: Record<string, unknown>): Promise<any> {
     const blocked = Object.keys(patch).filter(key => protectedSet.has(key))
     if (blocked.length > 0)
-      throw new Error(`fields of "${name}" are protected and only writable by actions: ${blocked.join(", ")}`)
+      throw new EndpointError(`fields of "${name}" are protected and only writable by actions: ${blocked.join(", ")}`, ErrorCode.protectedField, 409)
     return applyPatch(id, schema.patch.parse(patch) as Record<string, unknown>)
   }
 
@@ -123,7 +124,7 @@ export function createOperations(context: OperationContext): Operations {
   async function dispatch(id: string | number, actionName: string, params?: unknown): Promise<any> {
     const definition = actions[actionName]
     if (!definition)
-      throw new Error(`action "${actionName}" is not defined on "${name}"`)
+      throw new EndpointError(`action "${actionName}" is not defined on "${name}"`, ErrorCode.unknownAction, 500)
 
     const row = await get(id)
     if (!row)
@@ -137,9 +138,9 @@ export function createOperations(context: OperationContext): Operations {
     if (definition.type === "transition") {
       const field = definition.field ?? primaryStatus
       if (!field)
-        throw new Error(`action "${actionName}" needs a field or a primaryStatus to migrate`)
+        throw new EndpointError(`action "${actionName}" needs a field or a primaryStatus to migrate`, ErrorCode.invalidAction, 500)
       if (values[field] !== definition.from)
-        throw new Error(`action "${actionName}" expects "${definition.from}", got "${String(values[field])}"`)
+        throw new EndpointError(`action "${actionName}" expects "${definition.from}", got "${String(values[field])}"`, ErrorCode.conflict, 409)
       return applyPatch(id, {
         [field]: definition.to,
         ...(definition.set
@@ -149,7 +150,7 @@ export function createOperations(context: OperationContext): Operations {
     }
 
     if (definition.guard && !definition.guard(values, input))
-      throw new Error(`action "${actionName}" was rejected by its guard`)
+      throw new EndpointError(`action "${actionName}" was rejected by its guard`, ErrorCode.conflict, 409)
     return applyPatch(id, definition.apply(values, input))
   }
 
@@ -211,7 +212,7 @@ export function createOperations(context: OperationContext): Operations {
   function resolveTarget(key: string): any {
     const relation = relations.find(item => item.key === key)
     if (!relation)
-      throw new Error(`relation "${key}" is not declared on "${name}"`)
+      throw new EndpointError(`relation "${key}" is not declared on "${name}"`, ErrorCode.invalidEndpoint, 500)
     return {
       relation,
       target: relation.spec.target() as any,

@@ -1,4 +1,4 @@
-import { EndpointError } from "@/endpoint"
+import { EndpointError, ErrorCode } from "@/core/error"
 
 /** JSON-RPC 2.0 数字码 */
 export const RpcCode = {
@@ -73,7 +73,7 @@ export function failure(error: unknown, path?: string): ErrorEnvelope {
     error: {
       message: "internal server error",
       code: RpcCode.internalError,
-      data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500, path },
+      data: { code: ErrorCode.internal, httpStatus: 500, path },
     },
   }
 }
@@ -84,7 +84,7 @@ export function parseFailure(path?: string): ErrorEnvelope {
     error: {
       message: "malformed request body",
       code: RpcCode.parseError,
-      data: { code: "PARSE_ERROR", httpStatus: 400, path },
+      data: { code: ErrorCode.parseError, httpStatus: 400, path },
     },
   }
 }
