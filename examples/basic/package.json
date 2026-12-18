@@ -1,0 +1,22 @@
+{
+  "name": "example-basic",
+  "type": "module",
+  "private": true,
+  "description": "Library management example for rpcrud.",
+  "scripts": {
+    "dev": "pnpm --filter @rpcrud/core build && tsx watch src/server.ts",
+    "start": "pnpm --filter @rpcrud/core build && tsx src/server.ts",
+    "client": "tsx src/client.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rpcrud/core": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.16"
+  }
+}
