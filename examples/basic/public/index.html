@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rpcrud library</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 920px; padding: 1rem; color: #222; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    section { margin-top: 1.5rem; border-top: 1px solid #ddd; padding-top: 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #eee; }
+    form { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
+    input { padding: 0.35rem 0.5rem; }
+    button { padding: 0.35rem 0.75rem; cursor: pointer; }
+    #message { min-height: 1.2em; color: #b00020; }
+    .muted { color: #666; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Library</h1>
+    <div>
+      <span id="who" class="muted"></span>
+      <button id="logout" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <p id="message"></p>
+  <section id="auth-section">
+    <form id="login-form">
+      <input name="email" value="alice@example.com" autocomplete="username">
+      <input name="password" type="password" value="alice123" autocomplete="current-password">
+      <button>Sign in</button>
+    </form>
+    <p class="muted">alice@example.com / alice123 (reader), admin@example.com / admin123 (admin)</p>
+  </section>
+  <section id="books-section" hidden>
+    <h2>Books</h2>
+    <form id="search-form">
+      <input name="q" placeholder="title contains">
+      <button>Search</button>
+    </form>
+    <table>
+      <thead>
+        <tr><th>#</th><th>Title</th><th>Author</th><th>ISBN</th><th>Copies</th><th></th></tr>
+      </thead>
+      <tbody id="book-rows"></tbody>
+    </table>
+    <form id="create-form" hidden>
+      <input name="title" placeholder="title" required>
+      <input name="author" placeholder="author" required>
+      <input name="isbn" placeholder="isbn" required>
+      <input name="totalCopies" type="number" min="1" value="1">
+      <button>Add book</button>
+    </form>
+  </section>
+  <section id="loans-section" hidden>
+    <h2>Loans</h2>
+    <table>
+      <thead>
+        <tr><th>#</th><th>User</th><th>Book</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody id="loan-rows"></tbody>
+    </table>
+  </section>
+  <script src="/app.js"></script>
+</body>
+</html>
