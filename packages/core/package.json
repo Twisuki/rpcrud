@@ -1,7 +1,7 @@
 {
   "name": "@rpcrud/core",
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Entity and Endpoint primitives for rpcrud.",
   "author": "Twisuki",
   "license": "MIT",
