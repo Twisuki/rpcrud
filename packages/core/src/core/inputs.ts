@@ -64,7 +64,7 @@ export function filterShape(query: QueryConfig | undefined, rowShape: Record<str
       fields.lte = base
     shape[key] = zod.object(fields).partial()
   }
-  return zod.object(shape).partial()
+  return zod.object(shape).partial().optional()
 }
 
 /** 分页字段 */
