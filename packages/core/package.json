@@ -5,6 +5,11 @@
   "description": "Entity and Endpoint primitives for rpcrud.",
   "author": "Twisuki",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Twisuki/rpcrud.git",
+    "directory": "packages/core"
+  },
   "publishConfig": {
     "access": "public"
   },
