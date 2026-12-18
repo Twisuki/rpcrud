@@ -186,7 +186,11 @@ const adminApi = endpoint.group({
   namespace: "admin",
   middleware: [requireAuth, requireAdmin],
 }, {
-  createBook: endpoint.create(BookEntity),
+  createBook: endpoint.create(BookEntity).handle(async ({ input }) => {
+    const totalCopies = input.totalCopies ?? 1
+    const book = await BookEntity.create({ ...input, totalCopies, availableCopies: totalCopies })
+    return BookEntity.toDto(book)
+  }),
   updateBook: endpoint.update(BookEntity),
   removeBook: endpoint.remove(BookEntity),
   promote: endpoint.dispatch(UserEntity, "promote"),
