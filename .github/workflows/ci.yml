@@ -53,7 +53,9 @@ jobs:
         run: pnpm i --frozen-lockfile
 
       - name: Lint commit messages
-        uses: wagoid/commitlint-github-action@v6
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: pnpm exec commitlint --from "$BASE" --to "${{ github.sha }}" --verbose
 
   build:
     runs-on: ubuntu-latest
